@@ -2418,11 +2418,10 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vidcraft-ai-gateway",
- "vidcraft-animation",
  "vidcraft-composer",
- "vidcraft-content",
  "vidcraft-core",
  "vidcraft-market",
+ "vidcraft-pipeline",
  "vidcraft-plugins",
  "vidcraft-style",
  "vidcraft-template",
@@ -2481,14 +2480,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "vidcraft-plugins"
+name = "vidcraft-pipeline"
 version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "tokio",
  "tracing",
+ "vidcraft-ai-gateway",
+ "vidcraft-animation",
+ "vidcraft-composer",
+ "vidcraft-content",
  "vidcraft-core",
+ "vidcraft-style",
+]
+
+[[package]]
+name = "vidcraft-plugins"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

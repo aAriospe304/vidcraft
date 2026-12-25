@@ -228,7 +228,6 @@ fn detect_audio_content(
     }
 
     let mean_energy = energies.iter().sum::<f64>() / energies.len() as f64;
-    let max_energy = energies.iter().cloned().fold(0.0f64, f64::max);
 
     // Voiceover: energy is concentrated in bursts with silence gaps
     // BGM: energy is more continuous

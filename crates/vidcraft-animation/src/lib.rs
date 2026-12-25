@@ -4,6 +4,8 @@
 //! Fully offline. Takes animation cues and style constraints to produce
 //! a complete AnimationTimeline of keyframed overlay elements.
 
+pub mod presets;
+
 use vidcraft_core::style::StyleProfile;
 use vidcraft_core::AnimationCue;
 
@@ -117,10 +119,10 @@ fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, t: f64) -> f64 {
 }
 
 fn sample_curve_x(x1: f64, x2: f64, t: f64) -> f64 {
-    ((1.0 - t).powi(3) * 0.0
+    (1.0 - t).powi(3) * 0.0
         + 3.0 * (1.0 - t).powi(2) * t * x1
         + 3.0 * (1.0 - t) * t.powi(2) * x2
-        + t.powi(3) * 1.0)
+        + t.powi(3) * 1.0
 }
 
 fn sample_curve_derivative_x(x1: f64, x2: f64, t: f64) -> f64 {
@@ -130,10 +132,10 @@ fn sample_curve_derivative_x(x1: f64, x2: f64, t: f64) -> f64 {
 }
 
 fn sample_curve_y(y1: f64, y2: f64, t: f64) -> f64 {
-    ((1.0 - t).powi(3) * 0.0
+    (1.0 - t).powi(3) * 0.0
         + 3.0 * (1.0 - t).powi(2) * t * y1
         + 3.0 * (1.0 - t) * t.powi(2) * y2
-        + t.powi(3) * 1.0)
+        + t.powi(3) * 1.0
 }
 
 /// Bounce easing.

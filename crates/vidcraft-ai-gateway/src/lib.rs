@@ -268,8 +268,6 @@ impl AiGateway {
         &self,
         request: &LlmRequest,
     ) -> Result<LlmResponse, AiGatewayError> {
-        let base_url = self.config.llm.base_url.as_deref()
-            .unwrap_or("http://localhost:8080/v1");
         let api_key = if self.config.llm.api_key.is_empty() {
             "not-needed"
         } else {

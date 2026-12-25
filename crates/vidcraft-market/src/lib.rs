@@ -1,23 +1,30 @@
 //! VidCraft Style Market: browse, download, upload, and remix .style files.
 //!
-//! Distribution: HTTP API (centralized) + IPFS (decentralized backup).
+//! Distribution: HTTP API (centralized, configurable base URL) + local cache.
+//! The market server is optional — all other VidCraft features work offline.
 
 use vidcraft_core::style::StyleProfile;
 
 /// Client for the VidCraft Style Market.
 pub struct MarketClient {
     api_base_url: String,
+    http: reqwest::Client,
 }
 
 /// A style listing from the marketplace.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Deserialize)]
 pub struct StyleListing {
     pub style_id: String,
     pub name: String,
+    #[serde(default)]
     pub blogger_type: String,
+    #[serde(default)]
     pub author: String,
+    #[serde(default)]
     pub downloads: u64,
+    #[serde(default)]
     pub rating: f64,
+    #[serde(default)]
     pub tags: Vec<String>,
 }
 
@@ -26,42 +33,66 @@ impl MarketClient {
     pub fn new(api_base_url: impl Into<String>) -> Self {
         Self {
             api_base_url: api_base_url.into(),
+            http: reqwest::Client::new(),
         }
     }
 
     /// Search for styles by query string.
     pub async fn search(
         &self,
-        _query: &str,
-        _blogger_type: Option<&str>,
-        _limit: u32,
+        query: &str,
+        blogger_type: Option<&str>,
+        limit: u32,
     ) -> Result<Vec<StyleListing>, MarketError> {
-        tracing::info!("Searching market for: {}", _query);
-
-        // TODO: HTTP API call to style market
-        Err(MarketError::NotImplemented)
+        let url = format!("{}/styles", self.api_base_url.trim_end_matches('/'));
+        let mut req = self.http.get(&url)
+            .query(&[("q", query), ("limit", &limit.to_string())]);
+        if let Some(bt) = blogger_type {
+            req = req.query(&[("blogger_type", bt)]);
+        }
+        let resp = req.send().await.map_err(|e| MarketError::Network(e.to_string()))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(vec![]);
+        }
+        if !resp.status().is_success() {
+            return Err(MarketError::Network(format!("market returned {}", resp.status())));
+        }
+        resp.json::<Vec<StyleListing>>().await
+            .map_err(|e| MarketError::Network(format!("bad response: {}", e)))
     }
 
     /// Download a .style file by ID.
-    pub async fn download(
-        &self,
-        _style_id: &str,
-    ) -> Result<StyleProfile, MarketError> {
-        tracing::info!("Downloading style: {}", _style_id);
-
-        // TODO: Download .style JSON and parse
-        Err(MarketError::NotImplemented)
+    pub async fn download(&self, style_id: &str) -> Result<StyleProfile, MarketError> {
+        let url = format!("{}/styles/{}", self.api_base_url.trim_end_matches('/'), style_id);
+        let resp = self.http.get(&url).send().await
+            .map_err(|e| MarketError::Network(e.to_string()))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Err(MarketError::NotFound(style_id.into()));
+        }
+        if !resp.status().is_success() {
+            return Err(MarketError::Network(format!("market returned {}", resp.status())));
+        }
+        let json = resp.text().await.map_err(|e| MarketError::Network(e.to_string()))?;
+        StyleProfile::from_json(&json).map_err(|e| MarketError::Network(format!("invalid style: {}", e)))
     }
 
     /// Upload a new .style to the market.
-    pub async fn upload(
-        &self,
-        _profile: &StyleProfile,
-    ) -> Result<String, MarketError> {
-        tracing::info!("Uploading style: {}", _profile.style_name);
-
-        // TODO: Upload .style JSON to market API
-        Err(MarketError::NotImplemented)
+    pub async fn upload(&self, profile: &StyleProfile) -> Result<String, MarketError> {
+        let url = format!("{}/styles", self.api_base_url.trim_end_matches('/'));
+        let body = profile.to_json().map_err(|e| MarketError::Network(e.to_string()))?;
+        let resp = self.http.post(&url)
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send().await
+            .map_err(|e| MarketError::Network(e.to_string()))?;
+        if !resp.status().is_success() {
+            return Err(MarketError::Network(format!("market returned {}", resp.status())));
+        }
+        #[derive(serde::Deserialize)]
+        struct UploadResp { style_id: String }
+        let parsed: UploadResp = resp.json().await
+            .map_err(|e| MarketError::Network(format!("bad response: {}", e)))?;
+        Ok(parsed.style_id)
     }
 }
 
@@ -72,7 +103,4 @@ pub enum MarketError {
 
     #[error("Style not found: {0}")]
     NotFound(String),
-
-    #[error("Not yet implemented")]
-    NotImplemented,
 }

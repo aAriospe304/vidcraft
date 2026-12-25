@@ -1,0 +1,6 @@
+# Generated test artifacts
+*.mp4
+*.png
+*.wasm
+*.style
+batch_out/

@@ -303,7 +303,7 @@ impl StyleAnalyzer {
         &self,
         gateway: &vidcraft_ai_gateway::AiGateway,
         profile: &StyleProfile,
-        config: &StyleExtractionConfig,
+        _config: &StyleExtractionConfig,
     ) -> Result<StyleProfile, StyleError> {
         let system = include_str!("../prompts/style_fusion_system.txt");
         let user = format!(

@@ -94,7 +94,7 @@ impl TemplateExtractor {
             .map_err(|e| TemplateError::ExtractionFailed(e.to_string()))?;
 
         let keyframe_dir = temp_dir.join("template_keyframes");
-        let frame_paths = video::extract_keyframes(video_p, 20, &keyframe_dir)
+        let _frame_paths = video::extract_keyframes(video_p, 20, &keyframe_dir)
             .map_err(|e| TemplateError::ExtractionFailed(e.to_string()))?;
 
         // Step 2: Detect cuts to understand template structure
@@ -145,12 +145,11 @@ impl TemplateFiller {
     pub async fn fill_batch(
         &self,
         items: &[BatchItem],
-        material_dir: &Path,
+        output_dir: &Path,
         export_config: &vidcraft_composer::ExportConfig,
     ) -> Result<Vec<BatchResult>, TemplateError> {
         let mut results = Vec::new();
-        let output_dir = material_dir.parent().unwrap_or(Path::new(".")).join("batch_output");
-        std::fs::create_dir_all(&output_dir)
+        std::fs::create_dir_all(output_dir)
             .map_err(|e| TemplateError::Io(e.to_string()))?;
 
         for (i, item) in items.iter().enumerate() {
@@ -198,9 +197,19 @@ impl TemplateFiller {
     ) -> Result<(), TemplateError> {
         // Create a simple video with text overlay using FFmpeg
         // Generate a solid background + text overlay
+        let _ = &self.temp_dir;
+        let fontcolor = self.style.typography.color_palette.first()
+            .cloned()
+            .unwrap_or_else(|| "white".into());
+        let fontcolor = if fontcolor.starts_with('#') { fontcolor } else { fontcolor };
+        let font_prefix = vidcraft_composer::find_default_font()
+            .map(|f| format!("fontfile='{}':", f.replace(':', "\\:")))
+            .unwrap_or_default();
         let drawtext = format!(
-            "drawtext=text='{}':fontcolor=white:fontsize=48:x=(w-text_w)/2:y=(h-text_h)/2:box=1:boxcolor=black@0.5:boxborderw=10",
-            text.replace("'", "'\\''").replace(":", "\\:")
+            "drawtext={}text='{}':fontcolor={}:fontsize=48:x=(w-text_w)/2:y=(h-text_h)/2:box=1:boxcolor=black@0.5:boxborderw=10",
+            font_prefix,
+            text.replace("'", "'\\''").replace(":", "\\:"),
+            fontcolor
         );
 
         let status = std::process::Command::new("ffmpeg")
@@ -258,7 +267,7 @@ fn detect_template_segments(cut_analysis: &cut_detect::CutAnalysis, total_durati
 
     // Detect segments based on cut timing regularity
     // If cuts are evenly spaced, likely a template with fixed segments
-    let avg_shot = cut_analysis.avg_shot_duration_sec;
+    let _avg_shot = cut_analysis.avg_shot_duration_sec;
     let mut current_start = 0.0;
 
     for cut in &cut_analysis.cuts {
@@ -292,7 +301,7 @@ fn detect_template_segments(cut_analysis: &cut_detect::CutAnalysis, total_durati
 }
 
 /// Detect variable regions in a template.
-fn detect_variable_regions(segments: &[TemplateSegmentSpec]) -> Vec<VariableRegion> {
+fn detect_variable_regions(_segments: &[TemplateSegmentSpec]) -> Vec<VariableRegion> {
     // Standard variable regions for mass-production templates
     vec![
         VariableRegion {
@@ -314,7 +323,7 @@ fn detect_variable_regions(segments: &[TemplateSegmentSpec]) -> Vec<VariableRegi
 }
 
 /// Extract animation trigger rules from cut timing.
-fn extract_animation_triggers(cut_analysis: &cut_detect::CutAnalysis) -> Vec<AnimationTrigger> {
+fn extract_animation_triggers(_cut_analysis: &cut_detect::CutAnalysis) -> Vec<AnimationTrigger> {
     // Standard triggers for mass-production templates
     vec![
         AnimationTrigger {

@@ -1,0 +1,19 @@
+[package]
+name = "vidcraft-pipeline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Full pipeline orchestration: style → storyboard → materials → animation → compose → review"
+
+[dependencies]
+vidcraft-core.workspace = true
+vidcraft-style.workspace = true
+vidcraft-content.workspace = true
+vidcraft-animation.workspace = true
+vidcraft-composer.workspace = true
+vidcraft-ai-gateway.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+serde_json.workspace = true
+serde.workspace = true

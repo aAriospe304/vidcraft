@@ -1,16 +1,13 @@
-//! Pipeline orchestrator: coordinates the multi-agent video generation pipeline.
+//! Pipeline shared types: input, output, and execution mode.
 //!
-//! The orchestrator decides which agents to activate based on the
-//! blogger type and whether required AI APIs are configured.
+//! The full pipeline orchestration lives in the `vidcraft-pipeline` crate,
+//! which wires together the style, content, animation and composer engines.
+//! Core keeps only the shared data types so every crate can depend on them
+//! without circular dependencies.
 
 use crate::blogger::BloggerType;
 use crate::config::VidCraftConfig;
 use crate::style::StyleProfile;
-
-/// The main pipeline orchestrator.
-pub struct PipelineOrchestrator {
-    config: VidCraftConfig,
-}
 
 /// Pipeline execution mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,10 +31,32 @@ pub struct PipelineInput {
     pub style_file: Option<String>,
     /// User-provided raw footage paths.
     pub user_materials: Vec<String>,
+    /// Optional background music path.
+    pub bgm_path: Option<String>,
     /// Target blogger type hint.
     pub blogger_type: Option<BloggerType>,
     /// Target duration in seconds.
     pub target_duration_sec: Option<f64>,
+    /// Output video path.
+    pub output_path: String,
+    /// Target export platform (douyin, bilibili, xiaohongshu, wechat, youtube, instagram).
+    pub platform: Option<String>,
+}
+
+impl Default for PipelineInput {
+    fn default() -> Self {
+        Self {
+            creative_text: String::new(),
+            reference_video: None,
+            style_file: None,
+            user_materials: Vec::new(),
+            bgm_path: None,
+            blogger_type: None,
+            target_duration_sec: None,
+            output_path: "output.mp4".into(),
+            platform: None,
+        }
+    }
 }
 
 /// The output of a pipeline run.
@@ -55,82 +74,15 @@ pub struct PipelineOutput {
     pub messages: Vec<String>,
 }
 
-impl PipelineOrchestrator {
-    /// Create a new orchestrator with the given configuration.
-    pub fn new(config: VidCraftConfig) -> Self {
-        Self { config }
+/// Decide the pipeline mode from config + input.
+pub fn determine_mode(config: &VidCraftConfig, input: &PipelineInput) -> PipelineMode {
+    if let Some(bt) = input.blogger_type.as_ref() {
+        if bt.is_template_based() && input.style_file.is_some() {
+            return PipelineMode::Template;
+        }
     }
-
-    /// Determine the execution mode based on available API keys and blogger type.
-    pub fn determine_mode(&self, input: &PipelineInput) -> PipelineMode {
-        let bt = input.blogger_type.as_ref();
-
-        // Template-based types with style file → template mode
-        if let Some(bt) = bt {
-            if bt.is_template_based() && input.style_file.is_some() {
-                return PipelineMode::Template;
-            }
-        }
-
-        // No LLM key → offline mode
-        if !self.config.has_llm_key() {
-            tracing::info!("No LLM API key configured. Running in offline mode.");
-            return PipelineMode::Offline;
-        }
-
-        PipelineMode::Full
+    if !config.has_llm_key() {
+        return PipelineMode::Offline;
     }
-
-    /// Run the complete pipeline: style extraction → content generation → animation → compositing.
-    pub async fn run(&self, input: PipelineInput) -> crate::Result<PipelineOutput> {
-        let mode = self.determine_mode(&input);
-        tracing::info!("Starting pipeline in {:?} mode", mode);
-
-        // Phase 1: Style extraction
-        let style_profile = self.extract_or_load_style(&input, mode).await?;
-
-        // Phase 2: Content generation (storyboard + materials)
-        // Phase 3: Animation
-        // Phase 4: Compositing + export
-        // Phase 5: Quality review
-
-        // TODO: Implement full pipeline integration
-        // For now, return a placeholder
-        Ok(PipelineOutput {
-            video_path: String::new(),
-            style_profile,
-            similarity_score: 0.0,
-            review_rounds: 0,
-            messages: vec![format!("Pipeline completed in {:?} mode", mode)],
-        })
-    }
-
-    async fn extract_or_load_style(
-        &self,
-        input: &PipelineInput,
-        mode: PipelineMode,
-    ) -> crate::Result<StyleProfile> {
-        // If a .style file is provided, load it directly
-        if let Some(path) = &input.style_file {
-            let json = std::fs::read_to_string(path)
-                .map_err(|e| crate::VidCraftError::FileNotFound(format!("{}: {}", path, e)))?;
-            return StyleProfile::from_json(&json);
-        }
-
-        // If a reference video is provided, run style extraction
-        if let Some(_ref_video) = &input.reference_video {
-            if mode == PipelineMode::Offline {
-                tracing::warn!("Style extraction with LLM disabled in offline mode. Using basic extraction only.");
-            }
-            // TODO: Call Style Analyzer engine
-            // For now, return default
-        }
-
-        // Fallback: use a default profile based on blogger type
-        let mut profile = StyleProfile::new("default");
-        if let Some(bt) = &input.blogger_type {
-            profile.style_name = bt.display_name().to_string();
-        }
-        Ok(profile)
-    }
+    PipelineMode::Full
 }

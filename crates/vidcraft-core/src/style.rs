@@ -629,3 +629,212 @@ impl StyleProfile {
         if weights == 0.0 { 0.0 } else { total / weights }
     }
 }
+// ── Blogger-type default presets ────────────────────────────────
+
+impl StyleProfile {
+    /// Build a default StyleProfile tailored to a blogger type.
+    ///
+    /// Used when no reference video or .style file is available: the
+    /// profile carries sensible defaults derived from the blogger type's
+    /// category (aspect ratio, rhythm, animation style, audio defaults).
+    pub fn for_blogger_type(bt: &crate::blogger::BloggerType) -> Self {
+        use crate::blogger::BlogCategory;
+
+        let mut p = Self::new(bt.display_name());
+        p.blogger_type = BloggerTypeInfo {
+            primary: bt.code().to_string(),
+            secondary: vec![],
+            confidence: 1.0,
+        };
+        p.composition.aspect_ratio = bt.default_aspect_ratio().to_string();
+        p.platform.native_ratio = bt.default_aspect_ratio().to_string();
+
+        match bt.category() {
+            BlogCategory::DailyLife => {
+                p.rhythm.avg_shot_duration_sec = 4.5;
+                p.rhythm.rhythm_pattern = RhythmPattern::Narrative;
+                p.rhythm.cut_frequency_per_min = 14.0;
+                p.color.temperature = ColorTemperature::Neutral;
+                p.color.temperature_value = 0.52;
+                p.color.saturation = 0.46;
+                p.color.contrast = 0.42;
+                p.typography.style_category = TextStyleCategory::Vlog;
+                p.typography.entrance_animation = "typewriter".into();
+                p.audio.bgm.genre = vec!["lofi".into(), "acoustic".into()];
+                p.audio.bgm.tempo_bpm = Some(85.0);
+                p.mood.overall = "everyday_warm".into();
+                p.mood.energy_level = 0.35;
+            }
+            BlogCategory::SceneryTravel => {
+                p.rhythm.avg_shot_duration_sec = 8.0;
+                p.rhythm.rhythm_pattern = RhythmPattern::SlowFlow;
+                p.rhythm.cut_frequency_per_min = 7.0;
+                p.color.temperature = ColorTemperature::Warm;
+                p.color.temperature_value = 0.58;
+                p.color.saturation = 0.58;
+                p.color.contrast = 0.55;
+                p.typography.style_category = TextStyleCategory::Minimal;
+                p.typography.entrance_animation = "fade".into();
+                p.audio.bgm.genre = vec!["ambient".into(), "cinematic".into()];
+                p.audio.bgm.tempo_bpm = Some(70.0);
+                p.audio.ambient_level = 0.8;
+                p.mood.overall = "serene".into();
+                p.mood.energy_level = 0.25;
+            }
+            BlogCategory::LifeSkills => {
+                p.rhythm.avg_shot_duration_sec = 3.5;
+                p.rhythm.rhythm_pattern = RhythmPattern::Narrative;
+                p.rhythm.cut_frequency_per_min = 18.0;
+                p.color.temperature = ColorTemperature::Warm;
+                p.color.temperature_value = 0.6;
+                p.color.saturation = 0.58;
+                p.color.contrast = 0.5;
+                p.camera.stabilization_level = 0.85;
+                p.typography.style_category = TextStyleCategory::Minimal;
+                p.typography.entrance_animation = "slide".into();
+                p.audio.bgm.present = false;
+                p.audio.ambient_level = 1.0;
+                p.mood.overall = "satisfying".into();
+                p.mood.energy_level = 0.4;
+            }
+            BlogCategory::CreativeVisual => {
+                p.rhythm.avg_shot_duration_sec = 5.0;
+                p.rhythm.rhythm_pattern = RhythmPattern::SlowFlow;
+                p.color.temperature = ColorTemperature::Warm;
+                p.color.temperature_value = 0.6;
+                p.color.saturation = 0.62;
+                p.color.contrast = 0.62;
+                p.typography.style_category = TextStyleCategory::None;
+                p.audio.bgm.genre = vec!["ambient".into(), "post_rock".into()];
+                p.mood.overall = "atmospheric".into();
+                p.mood.energy_level = 0.3;
+            }
+            BlogCategory::ZeroExpression => {
+                p.rhythm.avg_shot_duration_sec = 15.0;
+                p.rhythm.rhythm_pattern = RhythmPattern::SlowFlow;
+                p.rhythm.cut_frequency_per_min = 3.0;
+                p.color.saturation = 0.4;
+                p.color.contrast = 0.35;
+                p.typography.style_category = TextStyleCategory::None;
+                p.typography.density = 0.0;
+                p.audio.bgm.present = false;
+                p.audio.voiceover.present = false;
+                p.audio.ambient_level = 1.0;
+                p.mood.overall = "calm".into();
+                p.mood.energy_level = 0.15;
+            }
+            BlogCategory::NicheVertical => {
+                p.rhythm.avg_shot_duration_sec = 5.0;
+                p.rhythm.rhythm_pattern = RhythmPattern::Narrative;
+                p.rhythm.cut_frequency_per_min = 10.0;
+                p.color.saturation = 0.5;
+                p.color.contrast = 0.5;
+                p.typography.style_category = TextStyleCategory::Minimal;
+                p.audio.bgm.present = false;
+                p.audio.ambient_level = 0.9;
+                p.mood.overall = "documentary".into();
+                p.mood.energy_level = 0.3;
+            }
+            BlogCategory::EmergingPlatform => {
+                p.rhythm.avg_shot_duration_sec = 2.5;
+                p.rhythm.rhythm_pattern = RhythmPattern::FastCut;
+                p.rhythm.cut_frequency_per_min = 24.0;
+                p.color.saturation = 0.55;
+                p.typography.style_category = TextStyleCategory::Pop;
+                p.typography.entrance_animation = "bounce".into();
+                p.typography.emoji_usage_frequency = 0.25;
+                p.mood.overall = "snappy".into();
+                p.mood.energy_level = 0.6;
+            }
+            BlogCategory::Unthemed => {
+                p.rhythm.avg_shot_duration_sec = 6.0;
+                p.rhythm.rhythm_pattern = RhythmPattern::Random;
+                p.color.saturation = 0.45;
+                p.color.contrast = 0.45;
+                p.typography.style_category = TextStyleCategory::None;
+                p.typography.density = 0.0;
+                p.audio.bgm.present = false;
+                p.mood.overall = "neutral".into();
+                p.mood.energy_level = 0.3;
+            }
+            BlogCategory::MassProduction => {
+                p.rhythm.avg_shot_duration_sec = 1.8;
+                p.rhythm.rhythm_pattern = RhythmPattern::FastCut;
+                p.rhythm.cut_frequency_per_min = 30.0;
+                p.color.saturation = 0.6;
+                p.color.contrast = 0.55;
+                p.typography.style_category = TextStyleCategory::Pop;
+                p.typography.density = 0.7;
+                p.typography.entrance_animation = "bounce".into();
+                p.typography.emoji_usage_frequency = 0.3;
+                p.audio.bgm.present = true;
+                p.audio.bgm.genre = vec!["news".into(), "synth".into()];
+                p.audio.bgm.tempo_bpm = Some(120.0);
+                p.template.is_template_based = true;
+                p.template.confidence = Some(0.8);
+                p.mood.overall = "urgent".into();
+                p.mood.energy_level = 0.7;
+            }
+        }
+
+        p.meta.overall_confidence = 0.5;
+        p.meta.editable_params = vec![
+            "saturation".into(), "contrast".into(), "bgm_volume".into(), "text_density".into(),
+        ];
+        p.meta.locked_params = vec!["aspect_ratio".into()];
+        p
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blogger::BloggerType;
+
+    #[test]
+    fn test_blogger_type_count_is_64() {
+        assert_eq!(BloggerType::all().len(), 64);
+    }
+
+    #[test]
+    fn test_blogger_codes_unique() {
+        let mut codes: Vec<&str> = BloggerType::all().iter().map(|b| b.code()).collect();
+        codes.sort();
+        codes.dedup();
+        assert_eq!(codes.len(), 64);
+    }
+
+    #[test]
+    fn test_style_roundtrip() {
+        let p = StyleProfile::for_blogger_type(&BloggerType::C1ImmersiveCooking);
+        let json = p.to_json().unwrap();
+        let back = StyleProfile::from_json(&json).unwrap();
+        assert_eq!(back.style_id, p.style_id);
+        assert_eq!(back.blogger_type.primary, "C1ImmersiveCooking");
+        assert!((back.rhythm.avg_shot_duration_sec - p.rhythm.avg_shot_duration_sec).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_similarity_self_is_one() {
+        let p = StyleProfile::for_blogger_type(&BloggerType::A1DailyVlog);
+        let sim = p.similarity_to(&p);
+        assert!((sim - 1.0).abs() < 1e-9, "self similarity should be 1.0, got {}", sim);
+    }
+
+    #[test]
+    fn test_default_profiles_for_all_64() {
+        for bt in BloggerType::all() {
+            let p = StyleProfile::for_blogger_type(bt);
+            assert_eq!(p.blogger_type.primary, bt.code());
+            assert_eq!(p.platform.native_ratio, bt.default_aspect_ratio());
+        }
+    }
+
+    #[test]
+    fn test_different_types_differ() {
+        let a = StyleProfile::for_blogger_type(&BloggerType::C1ImmersiveCooking);
+        let b = StyleProfile::for_blogger_type(&BloggerType::I2SportsReport);
+        let sim = a.similarity_to(&b);
+        assert!(sim < 1.0, "different blogger types should not be identical: {}", sim);
+    }
+}

@@ -5,7 +5,6 @@
 //! then derives color temperature and other grading parameters.
 
 use crate::video::Frame;
-use std::collections::HashMap;
 
 /// Result of color analysis on a set of frames.
 #[derive(Debug, Clone)]

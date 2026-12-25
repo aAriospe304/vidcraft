@@ -19,7 +19,7 @@
 
 **上传任意参考视频 → AI 拆解出完整风格 DNA → 输入一句话创意 → 自动生成同风格新视频。**
 
-覆盖全部 54 类视频博主，从日常 vlog 到娱乐八卦速报，离线视频处理 + 在线 AI 推理可配。
+覆盖全部 64 类视频博主，从日常 vlog 到娱乐八卦速报，离线视频处理 + 在线 AI 推理可配。
 
 ## 核心闭环
 
@@ -33,7 +33,7 @@
 
 - **12 维度风格提取** — 节奏/色调/运镜/转场/字幕/音频/构图/模板结构/博主类型/情绪/品牌/平台
 - **一句话成片** — 输入「今天去成都吃了一顿火锅」→ 自动规划分镜、匹配素材、生成动画、合成视频
-- **54 类博主全覆盖** — 从日常 vlog 到娱乐八卦速报，每类有专属风格预设和动画包
+- **64 类博主全覆盖** — 从日常 vlog 到娱乐八卦速报，每类有专属风格预设和动画包
 - **风格复刻** — 上传喜欢的博主视频 → 提取 .style → 用自己的内容生成同风格视频
 - **26 个动画预设包** — 美食/数码/知识/户外/美妆/资讯/无声/剧情……
 - **量产模式** — 上传模板视频 → 提取模板结构 → 批量输入文案 → 秒级出片
@@ -46,9 +46,9 @@
 | 功能 | 离线 | 说明 |
 |------|:--:|------|
 | 视频解码/编码 | ✓ | FFmpeg 本地 |
-| 风格视觉分析（色调/构图/运镜/OCR/切镜） | ✓ | 本地 CV + ONNX |
+| 风格视觉分析（色调/构图/切镜） | ✓ | 本地分析（Rust + FFmpeg） |
 | 音频分析（BPM/分离/分类） | ✓ | 本地 DSP |
-| 动画渲染 + 调色 + 转场 + 导出 | ✓ | GPU 加速 |
+| 动画叠加 + 调色 + 导出 | ✓ | FFmpeg 滤镜 |
 | LLM 分镜规划 | ✗ | 需配置 OpenAI/Claude/DeepSeek API Key |
 | AI 图像/视频生成 | ✗ | 需配置对应 API Key |
 | TTS 语音合成 | ✗ | 需配置或使用免费 Edge TTS |
@@ -82,6 +82,9 @@ cargo build --release
 
 # 批量生产
 ./target/release/vidcraft batch -s template.style -t texts.txt -o batch_output/
+
+# 导出 64 个内置博主类型预设 .style
+./target/release/vidcraft presets --out styles/
 ```
 
 ### 配置 AI API Key
@@ -97,15 +100,16 @@ cp config.example.toml ~/.vidcraft/config.toml
 ```
 vidcraft/
 ├── crates/
-│   ├── vidcraft-core/        # 核心类型、配置、流水线编排
-│   ├── vidcraft-style/       # 风格提取引擎（12维度）
-│   ├── vidcraft-content/     # 内容生成（分镜+素材）
-│   ├── vidcraft-animation/   # 动画引擎（关键帧+缓动+渲染）
-│   ├── vidcraft-composer/    # 后期合成（调色+转场+混音+导出）
-│   ├── vidcraft-template/    # 量产模板引擎
-│   ├── vidcraft-market/      # 风格市场客户端
-│   ├── vidcraft-plugins/     # WASM 插件系统
-│   ├── vidcraft-ai-gateway/  # AI API 统一网关
+│   ├── vidcraft-core/        # 核心类型、64 类博主、.style 数据结构、配置
+│   ├── vidcraft-style/       # 风格提取引擎（切镜/色调/构图/音频 + LLM 融合）
+│   ├── vidcraft-content/     # 内容生成（分镜+素材策展）
+│   ├── vidcraft-animation/   # 动画引擎（关键帧+9种缓动+29动画预设包）
+│   ├── vidcraft-composer/    # 后期合成（调色+动画叠加+BGM+导出）
+│   ├── vidcraft-template/    # 量产模板引擎（模板提取+关键词触发+批量填空）
+│   ├── vidcraft-market/      # 风格市场 HTTP 客户端
+│   ├── vidcraft-plugins/     # 插件管理（WASM 校验+manifest）
+│   ├── vidcraft-ai-gateway/  # AI API 统一网关（OpenAI/Claude/DeepSeek/Edge TTS）
+│   ├── vidcraft-pipeline/    # 全流程编排器
 │   └── vidcraft-cli/         # CLI 工具
 ├── desktop/                  # Tauri 桌面端（规划中）
 ├── web/                      # Web UI（规划中）
@@ -117,11 +121,11 @@ vidcraft/
 
 ## 路线图
 
-- [x] Phase 0: 项目骨架 + 核心类型系统
-- [ ] Phase 1: 风格提取 MVP（FFmpeg 集成 + 切镜/色调/构图分析）
-- [ ] Phase 2: 风格复刻 MVP（分镜生成 + 动画 + 合成 + 导出）
-- [ ] Phase 3: 量产模式 + 风格市场
-- [ ] Phase 4: Tauri 桌面端 + 移动端 + i18n
+- [x] Phase 0: 项目骨架 + 核心类型系统（64 类博主 + .style 格式）
+- [x] Phase 1: 风格提取（FFmpeg 解码 + 切镜/色调/构图/音频分析 + LLM 融合）
+- [x] Phase 2: 风格复刻（分镜 + 素材 + 动画时间轴 + 合成 + 6 平台导出）
+- [x] Phase 3: 量产模式（模板提取 + 批量填空）+ 风格市场客户端 + 插件管理
+- [ ] Phase 4: Tauri 桌面端 + Web UI + 移动端 + i18n
 
 ## 贡献
 

@@ -3,11 +3,10 @@ name = "vidcraft-plugins"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "WASM plugin system: sandboxed runtime, SDK, plugin marketplace"
+description = "WASM plugin system: plugin installation, manifest management, validation"
 
 [dependencies]
-vidcraft-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
+dirs.workspace = true

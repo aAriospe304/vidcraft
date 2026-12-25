@@ -1,4 +1,4 @@
-//! 54 video blogger types taxonomy.
+//! 64 video blogger types taxonomy.
 //!
 //! Each type has a unique code, display name, category, and
 //! default animation/export/ai-dependency configuration.
@@ -28,7 +28,7 @@ pub enum BlogCategory {
     MassProduction,
 }
 
-/// All 54 blogger types with unique codes.
+/// All 64 blogger types with unique codes.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BloggerType {
     // A: Daily Life (8)
@@ -115,6 +115,81 @@ pub enum BloggerType {
 }
 
 impl BloggerType {
+    /// Stable machine code, e.g. "A1DailyVlog".
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::A1DailyVlog => "A1DailyVlog",
+            Self::A2SilentScenery => "A2SilentScenery",
+            Self::A3SoloLiving => "A3SoloLiving",
+            Self::A4CommuteRecord => "A4CommuteRecord",
+            Self::A5CampusDaily => "A5CampusDaily",
+            Self::A6ParentingDaily => "A6ParentingDaily",
+            Self::A7PetDaily => "A7PetDaily",
+            Self::A8WorkLife => "A8WorkLife",
+            Self::B1AerialLandscape => "B1AerialLandscape",
+            Self::B2CityWalk => "B2CityWalk",
+            Self::B3WildernessHike => "B3WildernessHike",
+            Self::B4IslandSlowLife => "B4IslandSlowLife",
+            Self::B5Countryside => "B5Countryside",
+            Self::B6CrossBorderTravel => "B6CrossBorderTravel",
+            Self::B7FourSeasons => "B7FourSeasons",
+            Self::B8CityNightscape => "B8CityNightscape",
+            Self::C1ImmersiveCooking => "C1ImmersiveCooking",
+            Self::C2HandmadeDiy => "C2HandmadeDiy",
+            Self::C3ImmersiveStorage => "C3ImmersiveStorage",
+            Self::C4PaintingCalligraphy => "C4PaintingCalligraphy",
+            Self::C5CoffeeTea => "C5CoffeeTea",
+            Self::C6FloralGardening => "C6FloralGardening",
+            Self::C7FitnessFollow => "C7FitnessFollow",
+            Self::C8InstrumentPerformance => "C8InstrumentPerformance",
+            Self::D1Timelapse => "D1Timelapse",
+            Self::D2SlowMotion => "D2SlowMotion",
+            Self::D3StreetCapture => "D3StreetCapture",
+            Self::D4LightArt => "D4LightArt",
+            Self::D5MiniatureScene => "D5MiniatureScene",
+            Self::D6FluidExperiment => "D6FluidExperiment",
+            Self::E1WhiteNoise => "E1WhiteNoise",
+            Self::E2CommutePov => "E2CommutePov",
+            Self::E3CloudStudy => "E3CloudStudy",
+            Self::E4NaturalSoundscape => "E4NaturalSoundscape",
+            Self::E5CityWhiteNoise => "E5CityWhiteNoise",
+            Self::F1VintageItems => "F1VintageItems",
+            Self::F2ConstructionSite => "F2ConstructionSite",
+            Self::F3FarmWork => "F3FarmWork",
+            Self::F4StrayAnimalFeeding => "F4StrayAnimalFeeding",
+            Self::F5BusRouteRecord => "F5BusRouteRecord",
+            Self::F6ScrapRecycling => "F6ScrapRecycling",
+            Self::F7TraditionalCraft => "F7TraditionalCraft",
+            Self::F8AquariumMaintenance => "F8AquariumMaintenance",
+            Self::G1StreamClip => "G1StreamClip",
+            Self::G2GameScenery => "G2GameScenery",
+            Self::G3JournalCollage => "G3JournalCollage",
+            Self::G4AsmrEating => "G4AsmrEating",
+            Self::G5CloudShopping => "G5CloudShopping",
+            Self::G6MarbleTrack => "G6MarbleTrack",
+            Self::H1RandomFragments => "H1RandomFragments",
+            Self::H2LongTermRecord => "H2LongTermRecord",
+            Self::H3WeatherRandom => "H3WeatherRandom",
+            Self::H4OldAlleyWalk => "H4OldAlleyWalk",
+            Self::I1EntertainmentGossip => "I1EntertainmentGossip",
+            Self::I2SportsReport => "I2SportsReport",
+            Self::I3SocialNews => "I3SocialNews",
+            Self::I4FinanceUpdate => "I4FinanceUpdate",
+            Self::I5TechReview => "I5TechReview",
+            Self::I6DailyGoods => "I6DailyGoods",
+            Self::I7BeautyDupe => "I7BeautyDupe",
+            Self::I8FoodCheckin => "I8FoodCheckin",
+            Self::I9RentalGoods => "I9RentalGoods",
+            Self::I10SnackReview => "I10SnackReview",
+            Self::I11MovieClip => "I11MovieClip",
+        }
+    }
+
+    /// Look up a blogger type by its machine code.
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::all().iter().find(|t| t.code() == code).cloned()
+    }
+
     /// Human-readable display name in Chinese.
     pub fn display_name(&self) -> &'static str {
         match self {
@@ -235,7 +310,7 @@ impl BloggerType {
         }
     }
 
-    /// All 54 types as a slice.
+    /// All 64 types as a slice.
     pub fn all() -> &'static [BloggerType] {
         use BloggerType::*;
         &[
@@ -274,5 +349,44 @@ impl std::str::FromStr for BloggerType {
             }
         }
         Err(format!("Unknown blogger type: {}", s))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_all_64_types_have_display_name() {
+        assert_eq!(BloggerType::all().len(), 64);
+        for t in BloggerType::all() {
+            assert!(!t.display_name().is_empty());
+            assert!(!t.code().is_empty());
+        }
+    }
+
+    #[test]
+    fn test_from_code_roundtrip() {
+        for t in BloggerType::all() {
+            assert_eq!(&BloggerType::from_code(t.code()).unwrap(), t);
+        }
+        assert!(BloggerType::from_code("Nope").is_none());
+    }
+
+    #[test]
+    fn test_categories_counts() {
+        use BlogCategory::*;
+        let count = |c: BlogCategory| BloggerType::all().iter().filter(|t| t.category() == c).count();
+        assert_eq!(count(DailyLife), 8);
+        assert_eq!(count(SceneryTravel), 8);
+        assert_eq!(count(LifeSkills), 8);
+        assert_eq!(count(CreativeVisual), 6);
+        assert_eq!(count(ZeroExpression), 5);
+        assert_eq!(count(NicheVertical), 8);
+        assert_eq!(count(EmergingPlatform), 6);
+        assert_eq!(count(Unthemed), 4);
+        assert_eq!(count(MassProduction), 11);
+        assert_eq!(count(DailyLife) + count(SceneryTravel) + count(LifeSkills) + count(CreativeVisual)
+            + count(ZeroExpression) + count(NicheVertical) + count(EmergingPlatform) + count(Unthemed)
+            + count(MassProduction), 64);
     }
 }

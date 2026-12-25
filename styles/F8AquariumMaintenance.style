@@ -1,0 +1,169 @@
+{
+  "style_id": "030cddae-58f3-42de-8061-a84dc1c097d2",
+  "style_name": "鱼缸/生态缸维护",
+  "style_version": "1.0.0",
+  "created_at": "2026-12-25T13:03:46.951918400+00:00",
+  "source_video_hash": null,
+  "source_video_duration_sec": null,
+  "blogger_type": {
+    "primary": "F8AquariumMaintenance",
+    "secondary": [],
+    "confidence": 1.0
+  },
+  "rhythm": {
+    "avg_shot_duration_sec": 5.0,
+    "shot_duration_distribution": {
+      "<1s": 0.0,
+      "1-2s": 0.0,
+      "2-4s": 0.0,
+      "4-8s": 0.0,
+      "8-15s": 0.0,
+      ">15s": 0.0
+    },
+    "cut_frequency_per_min": 10.0,
+    "rhythm_pattern": "narrative",
+    "intro_duration_sec": 0.0,
+    "outro_duration_sec": 3.0,
+    "confidence": 0.0
+  },
+  "color": {
+    "temperature": "neutral",
+    "temperature_value": 0.5,
+    "saturation": 0.5,
+    "contrast": 0.5,
+    "brightness_bias": "normal",
+    "dominant_colors": [],
+    "color_harmony": "analogous",
+    "shadow_tint": null,
+    "highlight_tint": null,
+    "lut_description": null,
+    "confidence": 0.0
+  },
+  "camera": {
+    "movement_distribution": {
+      "static_": 0.0,
+      "handheld": 0.0,
+      "smooth_pan": 0.0,
+      "drone": 0.0,
+      "zoom_in": 0.0,
+      "zoom_out": 0.0,
+      "overhead": 0.0,
+      "pov": 0.0
+    },
+    "stabilization_level": 0.5,
+    "shot_type_distribution": {
+      "wide": 0.0,
+      "medium": 0.0,
+      "medium_close_up": 0.0,
+      "close_up": 0.0,
+      "extreme_close_up": 0.0,
+      "overhead": 0.0,
+      "low_angle": 0.0
+    },
+    "depth_of_field": "medium",
+    "confidence": 0.0
+  },
+  "transitions": {
+    "distribution": {
+      "cut": 0.0,
+      "dissolve": 0.0,
+      "fade_to_black": 0.0,
+      "zoom_transition": 0.0,
+      "wipe": 0.0,
+      "glitch": 0.0
+    },
+    "average_duration_sec": 0.3,
+    "rhythm": "free",
+    "dominant": "cut",
+    "confidence": 0.0
+  },
+  "typography": {
+    "density": 0.3,
+    "style_category": "minimal",
+    "default_position": "bottom",
+    "font_family": "sans-serif",
+    "font_weight": "bold",
+    "font_size_pct_range": [
+      3.0,
+      8.0
+    ],
+    "color_palette": [
+      "#FFFFFF"
+    ],
+    "stroke": null,
+    "entrance_animation": "fade",
+    "exit_animation": "fade",
+    "emoji_usage_frequency": 0.1,
+    "confidence": 0.0
+  },
+  "audio": {
+    "voiceover": {
+      "present": false,
+      "style": null,
+      "speed_cps": null
+    },
+    "bgm": {
+      "present": false,
+      "genre": [
+        "lofi"
+      ],
+      "tempo_bpm": 85.0,
+      "volume_db": -18.0
+    },
+    "ducking": {
+      "enabled": false,
+      "reduction_db": null
+    },
+    "sfx_density": 0.05,
+    "ambient_level": 0.9,
+    "audio_transition": "crossfade_0.5s",
+    "confidence": 0.0
+  },
+  "composition": {
+    "aspect_ratio": "9:16",
+    "rule": "rule_of_thirds",
+    "headroom": "standard",
+    "subject_x_center": 0.5,
+    "subject_y_center": 0.45,
+    "confidence": 0.0
+  },
+  "template": {
+    "is_template_based": false,
+    "structure": [],
+    "animation_triggers": {},
+    "confidence": null
+  },
+  "mood": {
+    "overall": "documentary",
+    "curve": [],
+    "energy_level": 0.3,
+    "confidence": 0.0
+  },
+  "branding": {
+    "logo": null,
+    "watermark": null,
+    "catchphrase": null,
+    "intro_style": null,
+    "outro_style": null,
+    "confidence": 0.0
+  },
+  "platform": {
+    "native_ratio": "9:16",
+    "safe_zone": "standard",
+    "optimizations": []
+  },
+  "meta": {
+    "extraction_model_version": "vidcraft-style-v1",
+    "overall_confidence": 0.5,
+    "extraction_time_sec": 0.0,
+    "editable_params": [
+      "saturation",
+      "contrast",
+      "bgm_volume",
+      "text_density"
+    ],
+    "locked_params": [
+      "aspect_ratio"
+    ]
+  }
+}

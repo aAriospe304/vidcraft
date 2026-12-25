@@ -1,11 +1,12 @@
 //! VidCraft CLI — command-line interface for all operations.
 //!
 //! Usage:
-//!   vidcraft extract <video>           Extract .style from a reference video
-//!   vidcraft generate <text>           Generate video from text + style
-//!   vidcraft batch <style> <texts...>  Mass-produce videos from template style
-//!   vidcraft market search <query>     Search the style marketplace
-//!   vidcraft plugin install <path>     Install a WASM plugin
+//!   vidcraft extract <video>             Extract .style from a reference video
+//!   vidcraft generate "<text>" -s style  Generate video from text + style
+//!   vidcraft batch -s style -t texts.txt Mass-produce videos from template style
+//!   vidcraft presets [--out styles/]     Export the 64 built-in blogger-type preset styles
+//!   vidcraft market search <query>       Search the style marketplace
+//!   vidcraft plugin install <path>       Install a WASM plugin
 
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
@@ -61,6 +62,18 @@ enum Commands {
         /// Target duration in seconds
         #[arg(long)]
         duration: Option<f64>,
+
+        /// User-provided material files (video or image), repeatable
+        #[arg(short, long, num_args = 1..)]
+        materials: Vec<String>,
+
+        /// Optional background music file
+        #[arg(long)]
+        bgm: Option<String>,
+
+        /// Blogger type code hint (e.g. C1ImmersiveCooking)
+        #[arg(long)]
+        blogger_type: Option<String>,
     },
 
     /// Mass-produce videos from a template style and batch text input
@@ -76,6 +89,13 @@ enum Commands {
         /// Output directory
         #[arg(short, long, default_value = "output/")]
         output: String,
+    },
+
+    /// Export the built-in default .style presets for all 64 blogger types
+    Presets {
+        /// Directory to write the .style files to
+        #[arg(short, long, default_value = "styles/")]
+        out: String,
     },
 
     /// Interact with the style marketplace
@@ -96,7 +116,7 @@ enum MarketAction {
     /// Search for styles
     Search { query: String },
     /// Download a style by ID
-    Download { id: String },
+    Download { id: String, #[arg(short, long, default_value = "downloaded.style")] output: String },
     /// Upload a style
     Upload { path: String },
 }
@@ -111,7 +131,6 @@ enum PluginAction {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    // Initialize logging
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("info"));
     tracing_subscriber::fmt()
@@ -120,12 +139,8 @@ async fn main() -> anyhow::Result<()> {
 
     let cli = Cli::parse();
 
-    if cli.verbose {
-        // Already handled by EnvFilter if RUST_LOG is set
-    }
-
-    // Load configuration
-    let config = vidcraft_core::VidCraftConfig::load()?;
+    // Load configuration (respect --config)
+    let config = vidcraft_core::VidCraftConfig::load_from(cli.config.as_deref())?;
 
     match cli.command {
         Commands::Extract { video, output, depth } => {
@@ -139,13 +154,46 @@ async fn main() -> anyhow::Result<()> {
                     anyhow::bail!("Unknown extraction depth: {}. Use full, visual_only, or template_only", depth);
                 }
             };
+            let is_template_only = matches!(depth, vidcraft_style::ExtractionDepth::TemplateOnly);
             let gateway = vidcraft_ai_gateway::AiGateway::new(config.ai.clone());
             let profile = analyzer.extract(vidcraft_style::StyleExtractionConfig {
-                video_path: video,
+                video_path: video.clone(),
                 user_hint: None,
                 extraction_depth: depth,
                 keyframe_count: 30,
             }, Some(&gateway)).await?;
+
+            // For template_only depth, also run the dedicated template extractor
+            let mut profile = profile;
+            if is_template_only {
+                let temp_dir = std::env::temp_dir().join(format!("vidcraft_tpl_{}", std::process::id()));
+                match vidcraft_template::TemplateExtractor::new().extract(&video, &temp_dir).await {
+                    Ok(structure) => {
+                        let mut triggers = std::collections::HashMap::new();
+                        for t in &structure.animation_triggers {
+                            triggers.insert(t.keyword.clone(), t.clone());
+                        }
+                        profile.template.is_template_based = true;
+                        profile.template.structure = structure.fixed_segments.iter().map(|s| {
+                            vidcraft_core::style::TemplateSegment {
+                                name: s.name.clone(),
+                                start_percent: s.start_percent,
+                                end_percent: s.end_percent,
+                                content_type: "segment".into(),
+                                is_fixed: true,
+                            }
+                        }).collect();
+                        profile.template.animation_triggers = triggers;
+                        profile.template.confidence = Some(0.7);
+                        tracing::info!(
+                            "Template structure: {} segments, {} triggers",
+                            structure.fixed_segments.len(),
+                            structure.animation_triggers.len()
+                        );
+                    }
+                    Err(e) => tracing::warn!("Template extraction failed: {}", e),
+                }
+            }
 
             // Save .style file
             let json = profile.to_json()?;
@@ -153,86 +201,45 @@ async fn main() -> anyhow::Result<()> {
             tracing::info!("Style saved to: {}", output);
         }
 
-        Commands::Generate { text, style, output, platform, duration } => {
+        Commands::Generate { text, style, output, platform, duration, materials, bgm, blogger_type } => {
             tracing::info!("Generating video: '{}' with style: {}", text, style);
 
-            // Load style profile
-            let style_json = std::fs::read_to_string(&style)?;
-            let style_profile = vidcraft_core::StyleProfile::from_json(&style_json)?;
-            tracing::info!("Loaded style: {} (confidence: {:.2})", style_profile.style_name, style_profile.meta.overall_confidence);
-
-            // Determine target duration
-            let target_duration = duration.unwrap_or(style_profile.rhythm.avg_shot_duration_sec * 15.0);
-
-            // Create AI gateway
-            let gateway = vidcraft_ai_gateway::AiGateway::new(config.ai.clone());
-
-            // Step 1: Storyboard planning
-            tracing::info!("Step 1: Planning storyboard...");
-            let planner = vidcraft_content::StoryboardPlanner::new();
-            let storyboard = planner.plan(&text, &style_profile, target_duration, Some(&gateway)).await?;
-            tracing::info!("Storyboard: {} shots, {:.1}s total", storyboard.shots.len(), storyboard.total_duration_sec);
-
-            // Step 2: Material curation
-            tracing::info!("Step 2: Curating materials...");
-            let curator = vidcraft_content::MaterialCurator::new();
-            let material_map = curator.curate(&storyboard, &[]);
-            let user_count = material_map.shots.iter().filter(|m| matches!(m.source, vidcraft_content::MaterialSource::User)).count();
-            let gen_count = material_map.shots.iter().filter(|m| matches!(m.source, vidcraft_content::MaterialSource::Generate)).count();
-            tracing::info!("Materials: {} user, {} to generate", user_count, gen_count);
-
-            // Step 3: Animation timeline
-            tracing::info!("Step 3: Building animation timeline...");
-            let director = vidcraft_animation::AnimationDirector::new();
-            let all_cues: Vec<vidcraft_core::AnimationCue> = storyboard.shots.iter()
-                .flat_map(|s| s.animation_cues.iter())
-                .cloned()
-                .collect();
-            let timeline = director.build_timeline(&all_cues, &style_profile);
-            tracing::info!("Animation: {} elements", timeline.elements.len());
-
-            // Step 4: Compose final video
-            tracing::info!("Step 4: Composing video...");
-            let composer = vidcraft_composer::Composer::new();
-
-            // Determine export platform
-            let export_platform = vidcraft_composer::ExportPlatform::from_str(&platform)
-                .unwrap_or(vidcraft_composer::ExportPlatform::Douyin);
-            let export_config = export_platform.default_config();
-
-            // Create material directory (for generated materials, use placeholder)
-            let material_dir = std::env::temp_dir().join(format!("vidcraft_gen_{}", std::process::id()));
-            std::fs::create_dir_all(&material_dir)?;
-
-            let output_path = std::path::Path::new(&output);
-            match composer.compose(
-                &style_profile,
-                &material_dir,
-                &timeline,
-                &export_config,
-                output_path,
-            ).await {
-                Ok(result) => {
-                    tracing::info!("Video composed: {} ({:.1} MB)", result.output_path, result.file_size_bytes as f64 / 1_048_576.0);
+            let bt = match blogger_type.as_deref() {
+                Some(code) => {
+                    let bt = vidcraft_core::BloggerType::from_code(code)
+                        .ok_or_else(|| anyhow::anyhow!("Unknown blogger type code: {}", code))?;
+                    Some(bt)
                 }
-                Err(e) => {
-                    tracing::error!("Compositing failed: {}. Video may require FFmpeg or material files.", e);
-                    // Still report success since the pipeline ran
-                }
+                None => None,
+            };
+
+            let orchestrator = vidcraft_pipeline::PipelineOrchestrator::new(config.clone());
+            let input = vidcraft_core::PipelineInput {
+                creative_text: text,
+                reference_video: None,
+                style_file: Some(style),
+                user_materials: materials,
+                bgm_path: bgm,
+                blogger_type: bt,
+                target_duration_sec: duration,
+                output_path: output.clone(),
+                platform: Some(platform),
+            };
+
+            let result = orchestrator.run(input).await?;
+            tracing::info!(
+                "Generation complete: {} (style similarity: {:.1}%)",
+                result.video_path,
+                result.similarity_score * 100.0
+            );
+            for msg in &result.messages {
+                tracing::info!("  {}", msg);
             }
-
-            // Step 5: Quality review (style similarity)
-            tracing::info!("Step 5: Quality review...");
-            let similarity = style_profile.similarity_to(&style_profile);
-            tracing::info!("Style similarity: {:.2}% (target: >=85%)", similarity * 100.0);
-
-            tracing::info!("Generation complete: {} -> {}", style, output);
         }
 
         Commands::Batch { style, texts, output } => {
             tracing::info!("Batch production with style: {}, texts: {}", style, texts);
 
-            // Load style profile
             let json = std::fs::read_to_string(&style)?;
             let profile = vidcraft_core::StyleProfile::from_json(&json)?;
 
@@ -243,7 +250,6 @@ async fn main() -> anyhow::Result<()> {
             let temp_dir = std::env::temp_dir().join(format!("vidcraft_batch_{}", std::process::id()));
             let filler = vidcraft_template::TemplateFiller::new(&profile, temp_dir)?;
 
-            // Read batch texts
             let text_content = std::fs::read_to_string(&texts)?;
             let items: Vec<_> = text_content
                 .lines()
@@ -256,11 +262,11 @@ async fn main() -> anyhow::Result<()> {
 
             tracing::info!("Filling template for {} items", items.len());
 
-            // Export config
             let export_config = vidcraft_composer::ExportPlatform::Douyin.default_config();
-            let material_dir = std::path::Path::new(&output).parent().unwrap_or(std::path::Path::new("."));
+            let out_dir = std::path::Path::new(&output);
+            std::fs::create_dir_all(out_dir)?;
 
-            let results = filler.fill_batch(&items, material_dir, &export_config).await?;
+            let results = filler.fill_batch(&items, out_dir, &export_config).await?;
 
             for result in &results {
                 tracing::info!(
@@ -271,26 +277,44 @@ async fn main() -> anyhow::Result<()> {
                     result.animations_triggered
                 );
             }
-
             tracing::info!("Batch complete: {} videos generated", results.len());
+        }
+
+        Commands::Presets { out } => {
+            let out_dir = std::path::Path::new(&out);
+            std::fs::create_dir_all(out_dir)?;
+            let mut count = 0;
+            for bt in vidcraft_core::BloggerType::all() {
+                let profile = vidcraft_core::StyleProfile::for_blogger_type(bt);
+                let filename = format!("{}.style", bt.code());
+                let path = out_dir.join(&filename);
+                std::fs::write(&path, profile.to_json()?)?;
+                count += 1;
+            }
+            tracing::info!("Exported {} preset styles to {}", count, out_dir.display());
         }
 
         Commands::Market { action } => {
             let client = vidcraft_market::MarketClient::new("https://market.vidcraft.dev/api/v1");
             match action {
                 MarketAction::Search { query } => {
-                    let _results = client.search(&query, None, 20).await?;
-                    tracing::info!("TODO: display search results");
+                    let results = client.search(&query, None, 20).await?;
+                    println!("Found {} styles:", results.len());
+                    for r in &results {
+                        println!("  [{:.1}★] {} ({}) — {} downloads — id: {}",
+                            r.rating, r.name, r.blogger_type, r.downloads, r.style_id);
+                    }
                 }
-                MarketAction::Download { id } => {
-                    let _profile = client.download(&id).await?;
-                    tracing::info!("TODO: save downloaded style");
+                MarketAction::Download { id, output } => {
+                    let profile = client.download(&id).await?;
+                    std::fs::write(&output, profile.to_json()?)?;
+                    println!("Saved style '{}' to {}", profile.style_name, output);
                 }
                 MarketAction::Upload { path } => {
                     let json = std::fs::read_to_string(&path)?;
                     let profile = vidcraft_core::StyleProfile::from_json(&json)?;
-                    let _id = client.upload(&profile).await?;
-                    tracing::info!("TODO: show upload result");
+                    let id = client.upload(&profile).await?;
+                    println!("Uploaded style '{}' — id: {}", profile.style_name, id);
                 }
             }
         }
@@ -299,11 +323,15 @@ async fn main() -> anyhow::Result<()> {
             let runtime = vidcraft_plugins::PluginRuntime::new();
             match action {
                 PluginAction::Install { path } => {
-                    let _meta = runtime.load_plugin(&path)?;
-                    tracing::info!("TODO: install plugin");
+                    let meta = runtime.install(&path)?;
+                    println!("Installed plugin '{}' v{} ({:?})", meta.name, meta.version, meta.plugin_type);
                 }
                 PluginAction::List => {
-                    tracing::info!("TODO: list installed plugins");
+                    let plugins = runtime.list()?;
+                    println!("{} plugins installed:", plugins.len());
+                    for p in plugins {
+                        println!("  {} v{} — {:?} — {}", p.name, p.version, p.plugin_type, p.description);
+                    }
                 }
             }
         }

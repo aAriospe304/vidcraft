@@ -59,7 +59,6 @@ pub fn detect_cuts(
     // Extract frames using FFmpeg at each sample point
     let mut cuts = Vec::new();
     let mut prev_frame_data: Option<Vec<Vec<u32>>> = None;
-    let mut prev_timestamp = 0.0;
 
     for i in 0..max_samples {
         let time_sec = (i as f64) * sample_interval_sec;
@@ -91,7 +90,6 @@ pub fn detect_cuts(
         }
 
         prev_frame_data = Some(hist);
-        prev_timestamp = time_sec;
     }
 
     // Compute aggregate statistics

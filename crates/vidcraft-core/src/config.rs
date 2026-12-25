@@ -164,13 +164,22 @@ impl Default for ExportConfig {
 }
 
 impl VidCraftConfig {
-    /// Load configuration from the default path: `~/.vidcraft/config.toml`.
+    /// Load configuration from the default path: `~/.vidcraft/config.toml`,
+    /// or from a custom path if provided.
     pub fn load() -> crate::Result<Self> {
-        let config_dir = dirs::home_dir()
-            .ok_or_else(|| crate::VidCraftError::Config("Cannot determine home directory".into()))?
-            .join(".vidcraft");
+        Self::load_from(None)
+    }
 
-        let config_path = config_dir.join("config.toml");
+    /// Load from an explicit path, falling back to `~/.vidcraft/config.toml`.
+    pub fn load_from(explicit_path: Option<&str>) -> crate::Result<Self> {
+        let config_path = if let Some(p) = explicit_path {
+            std::path::PathBuf::from(p)
+        } else {
+            let config_dir = dirs::home_dir()
+                .ok_or_else(|| crate::VidCraftError::Config("Cannot determine home directory".into()))?
+                .join(".vidcraft");
+            config_dir.join("config.toml")
+        };
 
         if !config_path.exists() {
             tracing::warn!(

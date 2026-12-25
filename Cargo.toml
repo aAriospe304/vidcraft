@@ -10,6 +10,7 @@ members = [
     "crates/vidcraft-market",
     "crates/vidcraft-plugins",
     "crates/vidcraft-ai-gateway",
+    "crates/vidcraft-pipeline",
     "crates/vidcraft-cli",
 ]
 
@@ -63,4 +64,4 @@ vidcraft-template = { path = "crates/vidcraft-template" }
 vidcraft-market = { path = "crates/vidcraft-market" }
 vidcraft-plugins = { path = "crates/vidcraft-plugins" }
 vidcraft-ai-gateway = { path = "crates/vidcraft-ai-gateway" }
-vidcraft-cli = { path = "crates/vidcraft-cli" }
+vidcraft-pipeline = { path = "crates/vidcraft-pipeline" }
