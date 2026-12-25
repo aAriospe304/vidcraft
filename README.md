@@ -52,7 +52,7 @@
 | LLM 分镜规划 | ✗ | 需配置 OpenAI/Claude/DeepSeek API Key |
 | AI 图像/视频生成 | ✗ | 需配置对应 API Key |
 | TTS 语音合成 | ✗ | 需配置或使用免费 Edge TTS |
-| 风格市场 | ✗ | 需网络 |
+| 风格市场 | ✗ | 待定 |
 
 > **项目不内置任何 API Key。** 用户自行申请并填入 `~/.vidcraft/config.toml`。详见 [CONFIG.md](CONFIG.md)。
 
