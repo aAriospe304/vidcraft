@@ -88,6 +88,13 @@ cargo build --release
 
 # 风格混搭（把 donor 的 color/transitions 字段混入 base）
 ./target/release/vidcraft mix base.style donor.style --fields color,transitions -o mixed.style
+
+# 启动本地 Web UI（浏览器打开 http://127.0.0.1:7765）
+./target/release/vidcraft serve
+
+# WASM 插件（wasmtime 沙箱执行）
+./target/release/vidcraft plugin install plugins/example-text-suffix/text-suffix.wat
+./target/release/vidcraft plugin run text-suffix '{"hello":1}'
 ```
 
 生成命令支持 `--materials`（用户素材，可多个）、`--bgm`（背景音乐）、`--duration`（目标时长）、
@@ -118,8 +125,8 @@ vidcraft/
 │   ├── vidcraft-ai-gateway/  # AI API 统一网关（OpenAI/Claude/DeepSeek/Edge TTS）
 │   ├── vidcraft-pipeline/    # 全流程编排器
 │   └── vidcraft-cli/         # CLI 工具
-├── desktop/                  # Tauri 桌面端（规划中）
-├── web/                      # Web UI（规划中）
+├── desktop/                  # Tauri v2 桌面端（原生窗口 + 本地 Web UI）
+├── plugins/                  # 官方插件示例（WAT / WASM）
 ├── styles/                   # 内置默认 .style 风格库
 ├── plugins/                  # 官方插件
 ├── docs/                     # 文档
@@ -132,7 +139,9 @@ vidcraft/
 - [x] Phase 1: 风格提取（FFmpeg 解码 + 切镜/色调/构图/音频分析 + LLM 融合）
 - [x] Phase 2: 风格复刻（分镜 + 素材 + 动画时间轴 + 合成 + 6 平台导出）
 - [x] Phase 3: 量产模式（模板提取 + 批量填空）+ 风格市场客户端 + 插件管理
-- [ ] Phase 4: Tauri 桌面端 + Web UI + 移动端 + i18n
+- [x] Phase 3.5: wasmtime 插件沙箱执行（fuel 限制 + 内存限制 + 零 import）
+- [x] Phase 4: Web UI（`vidcraft serve`）+ Tauri v2 桌面端 + 中英双语 UI
+- [ ] Phase 4 其余: 移动端（Tauri Mobile）+ 完整 i18n 覆盖
 
 ## 贡献
 

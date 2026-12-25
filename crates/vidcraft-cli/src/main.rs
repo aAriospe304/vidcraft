@@ -91,6 +91,13 @@ enum Commands {
         output: String,
     },
 
+    /// Start the local Web UI server (http://127.0.0.1:7765)
+    Serve {
+        /// Port to listen on (127.0.0.1 only)
+        #[arg(short, long, default_value_t = 7765)]
+        port: u16,
+    },
+
     /// Export the built-in default .style presets for all 64 blogger types
     Presets {
         /// Directory to write the .style files to
@@ -140,10 +147,17 @@ enum MarketAction {
 
 #[derive(Subcommand)]
 enum PluginAction {
-    /// Install a plugin from a .wasm file
+    /// Install a plugin from a .wasm / .wat file
     Install { path: String },
     /// List installed plugins
     List,
+    /// Execute a plugin in the wasmtime sandbox: transforms input text via the plugin
+    Run {
+        /// Path to the plugin .wasm/.wat file (or installed name)
+        path: String,
+        /// Input text (UTF-8; normally JSON)
+        input: String,
+    },
 }
 
 #[tokio::main]
@@ -297,6 +311,10 @@ async fn main() -> anyhow::Result<()> {
             tracing::info!("Batch complete: {} videos generated", results.len());
         }
 
+        Commands::Serve { port } => {
+            vidcraft_cli::web::serve(port, config).await?;
+        }
+
         Commands::Presets { out } => {
             let out_dir = std::path::Path::new(&out);
             std::fs::create_dir_all(out_dir)?;
@@ -373,6 +391,17 @@ async fn main() -> anyhow::Result<()> {
                     for p in plugins {
                         println!("  {} v{} — {:?} — {}", p.name, p.version, p.plugin_type, p.description);
                     }
+                }
+                PluginAction::Run { path, input } => {
+                    // Allow passing an installed plugin name without extension
+                    let resolved = if std::path::Path::new(&path).exists() {
+                        path.clone()
+                    } else {
+                        let cand = runtime.plugins_dir().join(format!("{}.wasm", path));
+                        if cand.exists() { cand.to_string_lossy().to_string() } else { path.clone() }
+                    };
+                    let out = runtime.execute(&resolved, &input)?;
+                    println!("{}", out);
                 }
             }
         }
