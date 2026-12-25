@@ -97,6 +97,13 @@ cargo build --release
 ./target/release/vidcraft plugin run text-suffix '{"hello":1}'
 ```
 
+### 桌面端（Tauri v2）
+
+```bash
+cd desktop/src-tauri
+cargo run --release    # 原生窗口 + 内嵌 Web UI（自动在 7765 启动本地服务）
+```
+
 生成命令支持 `--materials`（用户素材，可多个）、`--bgm`（背景音乐）、`--duration`（目标时长）、
 `--platform`（6 平台）、`--blogger-type`（博主类型码）。未配置 API Key 时自动降级为离线模式
 （模板分镜 + 占位素材或用户素材）。
