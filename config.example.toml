@@ -1,0 +1,30 @@
+# Ai Config
+[ai.llm]
+provider = "openai"
+api_key = ""
+model = "gpt-4o"
+
+[ai.image]
+provider = "openai"
+api_key = ""
+model = "dall-e-3"
+
+[ai.video]
+provider = "runway"
+api_key = ""
+model = "gen-3"
+
+[ai.tts]
+provider = "edge"
+api_key = ""
+voice = "zh-CN-XiaoxiaoNeural"
+
+[app]
+output_dir = "./output"
+language = "zh-CN"
+max_concurrency = 4
+
+[export]
+default_platform = "douyin"
+codec = "h264"
+bitrate_mbps = 6.0

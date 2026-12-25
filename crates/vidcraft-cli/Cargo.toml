@@ -1,0 +1,26 @@
+[package]
+name = "vidcraft-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VidCraft CLI: command-line interface for all operations"
+
+[[bin]]
+name = "vidcraft"
+path = "src/main.rs"
+
+[dependencies]
+vidcraft-core.workspace = true
+vidcraft-style.workspace = true
+vidcraft-content.workspace = true
+vidcraft-animation.workspace = true
+vidcraft-composer.workspace = true
+vidcraft-template.workspace = true
+vidcraft-market.workspace = true
+vidcraft-plugins.workspace = true
+vidcraft-ai-gateway.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true

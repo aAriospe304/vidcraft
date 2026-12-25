@@ -1,0 +1,29 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Python venv
+venv/
+__pycache__/
+*.pyc
+
+# Config (API keys)
+config.local.toml
+
+# Output
+output/
+*.mp4
+*.mov
+
+# Dependencies
+node_modules/

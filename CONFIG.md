@@ -1,0 +1,85 @@
+# VidCraft API Key 配置指南
+
+> **重要：VidCraft 不内置任何 API Key。所有 AI 服务的 Key 需用户自行申请并配置。**
+
+## 配置文件位置
+
+```
+~/.vidcraft/config.toml
+```
+
+首次运行时，VidCraft 会使用默认值（离线模式）。创建该文件并填入 API Key 即可启用在线 AI 功能。
+
+## 配置模板
+
+```toml
+[ai.llm]
+provider = "openai"        # openai | claude | deepseek | local
+api_key = "sk-..."         # 你的 API Key
+model = "gpt-4o"           # 或 gpt-4o-mini, claude-sonnet-4-20250514, deepseek-chat
+# base_url = "http://localhost:8080/v1"  # 本地 llama.cpp 等
+
+[ai.image]
+provider = "openai"        # openai | stability | local_comfyui
+api_key = "sk-..."
+model = "dall-e-3"
+# base_url = "http://localhost:8188"  # 本地 ComfyUI
+
+[ai.video]
+provider = "runway"        # runway | kling | wan | pika
+api_key = "key_..."
+model = "gen-3"
+
+[ai.tts]
+provider = "edge"          # edge 免费无需 Key，也可 elevenlabs | openai | azure
+# api_key = ""             # edge 留空即可
+voice = "zh-CN-XiaoxiaoNeural"
+
+[app]
+output_dir = "./output"
+language = "zh-CN"
+max_concurrency = 4
+
+[export]
+default_platform = "douyin"
+codec = "h264"
+bitrate_mbps = 6.0
+```
+
+## 各 AI 功能需要的 API
+
+| 功能 | 需要配置的 API | 推荐服务 | 免费额度 |
+|------|:---:|------|------|
+| 风格融合推理（LLM） | `ai.llm` | OpenAI / Claude / DeepSeek | DeepSeek 有免费额度 |
+| 分镜规划（LLM） | `ai.llm` | 同上 | 同上 |
+| AI 图像生成 | `ai.image` | DALL-E / Stable Diffusion | SD 本地部署免费 |
+| AI 视频生成 | `ai.video` | Runway / Kling / Wan | 较少 |
+| TTS 语音合成 | `ai.tts` | Edge TTS（免费） | Edge 完全免费 |
+
+## 离线可用的功能（无需任何 API Key）
+
+以下功能完全不依赖外部 API，始终可用：
+
+- ✅ 视频解码/编码（FFmpeg）
+- ✅ 切镜检测（帧差分）
+- ✅ 色调/构图/运镜分析（本地 CV + ONNX）
+- ✅ 文字检测 OCR（PaddleOCR）
+- ✅ 音频 BPM 检测/人声分离/风格分类
+- ✅ 模板结构视觉检测
+- ✅ 动画渲染（关键帧 + 缓动 + GPU 合成）
+- ✅ 调色（3D LUT）
+- ✅ 转场效果（GLSL shader）
+- ✅ 多平台导出
+- ✅ 风格相似度比对
+
+## 月费估算（中用量创作者）
+
+| 服务 | 月费估算 |
+|------|---------|
+| LLM（GPT-4o-mini） | $5-15 |
+| 图像生成（DALL-E 3） | $0-10 |
+| 视频生成（Runway） | $20-100（可选） |
+| TTS（Edge 免费） | $0 |
+| **合计** | **$5-125** |
+
+> 大部分创作场景（日常 vlog、风景、技能类）仅需 LLM + 用户自拍素材，月费可控制在 $5-15。

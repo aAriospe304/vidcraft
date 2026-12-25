@@ -1,0 +1,14 @@
+[package]
+name = "vidcraft-style"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Style extraction engine: 12-dimension style analysis from reference videos"
+
+[dependencies]
+vidcraft-core.workspace = true
+vidcraft-ai-gateway.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

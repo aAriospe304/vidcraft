@@ -1,0 +1,66 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/vidcraft-core",
+    "crates/vidcraft-style",
+    "crates/vidcraft-content",
+    "crates/vidcraft-animation",
+    "crates/vidcraft-composer",
+    "crates/vidcraft-template",
+    "crates/vidcraft-market",
+    "crates/vidcraft-plugins",
+    "crates/vidcraft-ai-gateway",
+    "crates/vidcraft-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/vidcraft/vidcraft"
+authors = ["VidCraft Contributors"]
+
+[workspace.dependencies]
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# Error handling
+thiserror = "2"
+anyhow = "1"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# UUID
+uuid = { version = "1", features = ["v4", "serde"] }
+
+# CLI
+clap = { version = "4", features = ["derive"] }
+
+# HTTP client
+reqwest = { version = "0.12", features = ["json"] }
+
+# Config & paths
+dirs = "6"
+toml = "0.8"
+
+# Date/time
+chrono = { version = "0.4", features = ["serde"] }
+
+# Internal crates
+vidcraft-core = { path = "crates/vidcraft-core" }
+vidcraft-style = { path = "crates/vidcraft-style" }
+vidcraft-content = { path = "crates/vidcraft-content" }
+vidcraft-animation = { path = "crates/vidcraft-animation" }
+vidcraft-composer = { path = "crates/vidcraft-composer" }
+vidcraft-template = { path = "crates/vidcraft-template" }
+vidcraft-market = { path = "crates/vidcraft-market" }
+vidcraft-plugins = { path = "crates/vidcraft-plugins" }
+vidcraft-ai-gateway = { path = "crates/vidcraft-ai-gateway" }
+vidcraft-cli = { path = "crates/vidcraft-cli" }
