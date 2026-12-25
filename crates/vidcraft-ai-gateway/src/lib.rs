@@ -310,6 +310,78 @@ impl AiGateway {
         }
     }
 
+    // ── Image generation ───────────────────────────────────────
+
+    /// Generate an image via the configured provider (OpenAI-compatible
+    /// `/images/generations`). Returns raw image bytes (PNG).
+    pub async fn generate_image(&self, prompt: &str, size: &str) -> Result<Vec<u8>, AiGatewayError> {
+        if !self.image_available() {
+            return Err(AiGatewayError::ProviderNotConfigured("image".into()));
+        }
+        let base_url = self.config.image.base_url.as_deref()
+            .unwrap_or("https://api.openai.com/v1");
+
+        #[derive(Serialize)]
+        struct ImageReq<'a> {
+            model: &'a str,
+            prompt: &'a str,
+            n: u32,
+            size: &'a str,
+            response_format: &'a str,
+        }
+        #[derive(Deserialize)]
+        struct ImageData {
+            b64_json: Option<String>,
+            url: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct ImageResp {
+            data: Vec<ImageData>,
+        }
+
+        let req_body = ImageReq {
+            model: &self.config.image.model,
+            prompt,
+            n: 1,
+            size,
+            response_format: "b64_json",
+        };
+        let url = format!("{}/images/generations", base_url.trim_end_matches('/'));
+        let resp = self.http_client
+            .post(&url)
+            .header("Authorization", format!("Bearer {}", self.config.image.api_key))
+            .header("Content-Type", "application/json")
+            .json(&req_body)
+            .send()
+            .await
+            .map_err(|e| AiGatewayError::ApiError(format!("image request failed: {}", e)))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(AiGatewayError::ApiError(format!("image API {}: {}", status, body)));
+        }
+
+        let parsed: ImageResp = resp.json().await
+            .map_err(|e| AiGatewayError::ApiError(format!("image response parse: {}", e)))?;
+        let first = parsed.data.first()
+            .ok_or_else(|| AiGatewayError::ApiError("empty image response".into()))?;
+
+        if let Some(b64) = &first.b64_json {
+            use base64::Engine;
+            return base64::engine::general_purpose::STANDARD.decode(b64)
+                .map_err(|e| AiGatewayError::ApiError(format!("b64 decode: {}", e)));
+        }
+        if let Some(u) = &first.url {
+            let bytes = self.http_client.get(u).send().await
+                .map_err(|e| AiGatewayError::ApiError(format!("image download: {}", e)))?
+                .bytes().await
+                .map_err(|e| AiGatewayError::ApiError(format!("image bytes: {}", e)))?;
+            return Ok(bytes.to_vec());
+        }
+        Err(AiGatewayError::ApiError("no image data in response".into()))
+    }
+
     /// Free Microsoft Edge TTS (no API key needed).
     async fn edge_tts(&self, text: &str) -> Result<TtsResponse, AiGatewayError> {
         let voice = self.config.tts.voice.as_deref().unwrap_or("zh-CN-XiaoxiaoNeural");

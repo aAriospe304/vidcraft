@@ -53,6 +53,7 @@ toml = "0.8"
 
 # Date/time
 chrono = { version = "0.4", features = ["serde"] }
+base64 = "0.22"
 
 # Internal crates
 vidcraft-core = { path = "crates/vidcraft-core" }

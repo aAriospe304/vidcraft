@@ -1,11 +1,13 @@
-//! VidCraft Post-Production Composer: color grading, transitions, animation overlay,
-//! audio mixing, and multi-platform export.
+//! VidCraft Post-Production Composer: color grading, shot trimming, transitions,
+//! animation overlay, audio mixing, and multi-platform export.
 //!
-//! Fully offline. Handles:
-//! - FFmpeg filter-based color grading (saturation/contrast/brightness/temperature)
-//! - Animation overlay (text elements rendered via drawtext on the timeline)
-//! - BGM mixing (--bgm)
-//! - Multi-platform adaptive export (6 platforms)
+//! Fully offline pipeline stages:
+//! 1. normalize + color-grade every material clip (scaled to export size, fps 30,
+//!    trimmed/looped to the storyboard shot duration, silent-audio padded)
+//! 2. concatenate — hard cuts via concat demuxer, or crossfade (xfade) when
+//!    the style's transition distribution favours dissolves
+//! 3. animation overlay (drawtext with keyframe enable windows)
+//! 4. re-encode to platform spec + optional BGM mix (volume from style)
 
 use vidcraft_core::style::StyleProfile;
 use std::path::{Path, PathBuf};
@@ -89,11 +91,15 @@ impl Composer {
         Self { temp_dir }
     }
 
-    /// Compose the final video: color grade → concat → animation overlay → BGM → export.
+    /// Compose the final video.
+    ///
+    /// `shot_durations` aligns with the sorted material files and trims/loops
+    /// each clip to the storyboard shot length.
     pub async fn compose(
         &self,
         style: &StyleProfile,
         material_dir: &Path,
+        shot_durations: &[f64],
         animation_timeline: &vidcraft_animation::AnimationTimeline,
         export_config: &ExportConfig,
         bgm_path: Option<&Path>,
@@ -106,7 +112,7 @@ impl Composer {
             "Composing video for {} ({})", export_config.platform.name(), export_config.codec
         );
 
-        // Step 1: Color grade all material clips
+        // ── Step 1: normalize + trim + color grade every clip ──
         let graded_dir = self.temp_dir.join("graded");
         let _ = std::fs::remove_dir_all(&graded_dir);
         std::fs::create_dir_all(&graded_dir).map_err(|e| ComposerError::Io(e.to_string()))?;
@@ -118,33 +124,61 @@ impl Composer {
             )));
         }
 
+        let mut clip_durations: Vec<f64> = Vec::new();
         for (i, mat_path) in material_files.iter().enumerate() {
             let output = graded_dir.join(format!("shot_{:03}.mp4", i));
+            let dur = shot_durations.get(i).copied().unwrap_or(0.0).max(0.0);
             let is_image = mat_path.extension()
                 .and_then(|e| e.to_str())
                 .map(|e| matches!(e.to_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp"))
                 .unwrap_or(false);
 
             if is_image {
-                // Turn still image into a 3s clip, then grade it
                 let tmp_clip = self.temp_dir.join(format!("img_{:03}.mp4", i));
-                image_to_clip(mat_path, &tmp_clip, export_config)?;
-                apply_color_grade(&tmp_clip, &output, style)?;
+                image_to_clip(mat_path, &tmp_clip, export_config, if dur > 0.0 { dur } else { 3.0 })?;
+                grade_clip(&tmp_clip, &output, style, export_config, None)?;
+                clip_durations.push(if dur > 0.0 { dur } else { 3.0 });
             } else {
-                apply_color_grade(mat_path, &output, style)?;
+                grade_clip(mat_path, &output, style, export_config, if dur > 0.0 { Some(dur) } else { None })?;
+                clip_durations.push(if dur > 0.0 { dur } else { probe_duration(mat_path).unwrap_or(3.0) });
             }
         }
 
-        // Step 2: Concatenate graded clips
-        let grade_dir2 = graded_dir.clone();
+        // ── Step 2: concatenate (hard cuts or xfade crossfade) ──
         let concat_path = self.temp_dir.join("concat.mp4");
-        concatenate_clips(&grade_dir2, &concat_path, style)?;
+        let dissolve_ratio = style.transitions.distribution.dissolve;
+        let clips: Vec<PathBuf> = (0..material_files.len())
+            .map(|i| graded_dir.join(format!("shot_{:03}.mp4", i)))
+            .collect();
+        let used_xfade = if dissolve_ratio >= 0.25 && clips.len() >= 2 {
+            match concat_with_xfade(
+                &clips,
+                &clip_durations,
+                &concat_path,
+                style.transitions.average_duration_sec.clamp(0.2, 1.0),
+                export_config,
+            ) {
+                Ok(()) => {
+                    tracing::info!("Transitions: xfade crossfade (dissolve ratio {:.2})", dissolve_ratio);
+                    true
+                }
+                Err(e) => {
+                    tracing::warn!("xfade failed ({}), falling back to hard cuts", e);
+                    concatenate_clips(&graded_dir, &concat_path, style)?;
+                    false
+                }
+            }
+        } else {
+            concatenate_clips(&graded_dir, &concat_path, style)?;
+            false
+        };
+        let _ = used_xfade;
 
-        // Step 3: Animation overlay (text elements)
+        // ── Step 3: animation overlay (text elements) ──
         let overlay_path = self.temp_dir.join("overlay.mp4");
         apply_animation_overlay(&concat_path, &overlay_path, animation_timeline, style, export_config)?;
 
-        // Step 4: Re-encode to platform spec (+ optional BGM)
+        // ── Step 4: re-encode to platform spec (+ optional BGM) ──
         let final_path = self.temp_dir.join("final.mp4");
         reencode_to_platform(&overlay_path, &final_path, export_config, bgm_path, style)?;
 
@@ -160,9 +194,11 @@ impl Composer {
         let metadata = std::fs::metadata(output_path)
             .map_err(|e| ComposerError::Io(e.to_string()))?;
 
+        let total_duration: f64 = clip_durations.iter().sum();
+
         Ok(ComposeResult {
             output_path: output_path.to_string_lossy().to_string(),
-            duration_sec: 0.0,
+            duration_sec: total_duration,
             file_size_bytes: metadata.len(),
         })
     }
@@ -188,23 +224,53 @@ fn collect_material_files(dir: &Path) -> Result<Vec<PathBuf>, ComposerError> {
     Ok(files)
 }
 
-/// Convert a still image to a short clip at target resolution.
-fn image_to_clip(input: &Path, output: &Path, config: &ExportConfig) -> Result<(), ComposerError> {
+/// Probe duration via ffprobe (seconds).
+fn probe_duration(path: &Path) -> Option<f64> {
+    let out = std::process::Command::new("ffprobe")
+        .args(["-v", "quiet", "-print_format", "json", "-show_format"])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !out.status.success() { return None; }
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    v["format"]["duration"].as_str().and_then(|s| s.parse::<f64>().ok())
+}
+
+/// Check whether a file has an audio stream.
+fn has_audio(path: &Path) -> bool {
+    let out = std::process::Command::new("ffprobe")
+        .args(["-v", "quiet", "-select_streams", "a", "-show_entries", "stream=codec_type", "-of", "csv=p=0"])
+        .arg(path)
+        .output();
+    match out {
+        Ok(o) => String::from_utf8_lossy(&o.stdout).contains('a'),
+        Err(_) => false,
+    }
+}
+
+/// Convert a still image into a clip at target size for `dur` seconds.
+fn image_to_clip(input: &Path, output: &Path, config: &ExportConfig, dur: f64) -> Result<(), ComposerError> {
     let vf = format!(
-        "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
+        "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black,fps=30",
         config.width, config.height, config.width, config.height
     );
     run_ffmpeg(&[
-        "-y", "-loop", "1", "-i", &input.to_string_lossy(),
-        "-t", "3", "-vf", &vf, "-r", "30",
+        "-y", "-loop", "1", "-t", &format!("{:.2}", dur), "-i", &input.to_string_lossy(),
+        "-vf", &vf, "-r", "30",
         "-c:v", "libx264", "-pix_fmt", "yuv420p",
         &output.to_string_lossy(),
     ])
 }
 
-/// Apply color grading to a single clip using FFmpeg filters.
-fn apply_color_grade(input: &Path, output: &Path, style: &StyleProfile) -> Result<(), ComposerError> {
-    let mut filters = Vec::new();
+/// Normalize (size/fps) + color grade + trim/loop to `dur` (if given), and
+/// guarantee an audio track (silence padded) so downstream filters are uniform.
+fn grade_clip(
+    input: &Path,
+    output: &Path,
+    style: &StyleProfile,
+    config: &ExportConfig,
+    dur: Option<f64>,
+) -> Result<(), ComposerError> {
     let sat = style.color.saturation.clamp(0.0, 2.0);
     let contrast = style.color.contrast.clamp(0.1, 3.0);
     let brightness = match style.color.brightness_bias {
@@ -212,25 +278,123 @@ fn apply_color_grade(input: &Path, output: &Path, style: &StyleProfile) -> Resul
         vidcraft_core::style::BrightnessBias::Underexposed => -0.08,
         vidcraft_core::style::BrightnessBias::Normal => 0.0,
     };
-    filters.push(format!("eq=saturation={:.3}:contrast={:.3}:brightness={:.3}", sat, contrast, brightness));
+    let mut vf = format!(
+        "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black,fps=30",
+        config.width, config.height, config.width, config.height
+    );
+    vf.push_str(&format!(",eq=saturation={:.3}:contrast={:.3}:brightness={:.3}", sat, contrast, brightness));
 
     let temp = style.color.temperature_value;
     if temp > 0.55 {
         let warmth = (temp - 0.5) * 2.0;
-        filters.push(format!("colorbalance=rs={:.3}:bs=-{:.3}", warmth * 0.15, warmth * 0.15));
+        vf.push_str(&format!(",colorbalance=rs={:.3}:bs=-{:.3}", warmth * 0.15, warmth * 0.15));
     } else if temp < 0.45 {
         let coolness = (0.5 - temp) * 2.0;
-        filters.push(format!("colorbalance=rs=-{:.3}:bs={:.3}", coolness * 0.15, coolness * 0.15));
+        vf.push_str(&format!(",colorbalance=rs=-{:.3}:bs={:.3}", coolness * 0.15, coolness * 0.15));
     }
 
-    let filter_chain = filters.join(",");
+    let src_has_audio = has_audio(input);
+    let mut args: Vec<String> = vec!["-y".into()];
+    if dur.is_some() {
+        args.push("-stream_loop".into()); args.push("-1".into());
+    }
+    args.push("-i".into()); args.push(input.to_string_lossy().to_string());
+    if !src_has_audio {
+        args.push("-f".into()); args.push("lavfi".into());
+        args.push("-i".into()); args.push("anullsrc=r=44100:cl=stereo".into());
+    }
+    if let Some(d) = dur {
+        args.push("-t".into()); args.push(format!("{:.2}", d));
+    }
+    args.push("-vf".into()); args.push(vf);
+    if !src_has_audio {
+        args.push("-map".into()); args.push("0:v:0".into());
+        args.push("-map".into()); args.push("1:a:0".into());
+    }
+    args.push("-c:v".into()); args.push("libx264".into());
+    args.push("-pix_fmt".into()); args.push("yuv420p".into());
+    args.push("-c:a".into()); args.push("aac".into());
+    args.push("-ar".into()); args.push("44100".into());
+    args.push("-ac".into()); args.push("2".into());
+    args.push(output.to_string_lossy().to_string());
+
+    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    run_ffmpeg(&arg_refs)
+}
+
+/// Find a default font file for drawtext (needed on Windows where fontconfig has no default).
+pub fn find_default_font() -> Option<String> {
+    let candidates = [
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simhei.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/System/Library/Fonts/PingFang.ttc",
+    ];
+    candidates.iter().find(|p| std::path::Path::new(p).exists()).map(|s| s.to_string())
+}
+
+/// Escape a text for use inside an ffmpeg drawtext filter value.
+pub fn escape_drawtext(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('\'', "\\'")
+        .replace(':', "\\:")
+        .replace('%', "\\%")
+        .replace('\n', " ")
+}
+
+/// Overlay animation text elements onto the video using FFmpeg drawtext.
+fn apply_animation_overlay(
+    input: &Path,
+    output: &Path,
+    timeline: &vidcraft_animation::AnimationTimeline,
+    _style: &StyleProfile,
+    _config: &ExportConfig,
+) -> Result<(), ComposerError> {
+    if timeline.elements.is_empty() {
+        return std::fs::copy(input, output)
+            .map(|_| ())
+            .map_err(|e| ComposerError::Io(e.to_string()));
+    }
+
+    let font_prefix = match find_default_font() {
+        Some(f) => format!("fontfile='{}':", f.replace(':', "\\:")),
+        None => String::new(),
+    };
+
+    let mut filters: Vec<String> = Vec::new();
+    for el in &timeline.elements {
+        let start = el.keyframes.entrance.start_sec.max(0.0);
+        let end = el.keyframes.exit.start_sec + el.keyframes.exit.duration_sec;
+        let content = escape_drawtext(&el.content);
+        if content.trim().is_empty() { continue; }
+
+        let fontsize = (el.style.font_size.unwrap_or(40.0) as u32).clamp(20, 120);
+        let color = el.style.color.clone().unwrap_or_else(|| "#FFFFFF".into());
+        let color = if color.starts_with('#') { color } else { format!("#{}", color) };
+
+        filters.push(format!(
+            "drawtext={}text='{}':fontcolor={}:fontsize={}:x=(w-text_w)/2:y=h*{}:enable='between(t,{:.2},{:.2})':box=1:boxcolor=black@0.35:boxborderw=8",
+            font_prefix, content, color, fontsize, el.keyframes.entrance.to_state.y.clamp(0.0, 0.9), start, end
+        ));
+    }
+
+    if filters.is_empty() {
+        return std::fs::copy(input, output).map(|_| ()).map_err(|e| ComposerError::Io(e.to_string()));
+    }
+
+    let vf = filters.join(",");
     run_ffmpeg(&[
         "-y", "-i", &input.to_string_lossy(),
-        "-vf", &filter_chain,
-        "-c:a", "copy",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p",
-        &output.to_string_lossy(),
+        "-vf", &vf, "-c:v", "libx264", "-pix_fmt", "yuv420p",
+        "-c:a", "copy", &output.to_string_lossy(),
     ])
+    .or_else(|_| {
+        tracing::warn!("Animation overlay failed (drawtext unavailable?), continuing without overlay");
+        std::fs::copy(input, output).map(|_| ()).map_err(|e| ComposerError::Io(e.to_string()))
+    })
 }
 
 /// Concatenate graded clips (hard cuts) using FFmpeg concat demuxer.
@@ -255,81 +419,68 @@ fn concatenate_clips(clips_dir: &Path, output: &Path, _style: &StyleProfile) -> 
     ])
 }
 
-/// Find a default font file for drawtext (needed on Windows where fontconfig has no default).
-pub fn find_default_font() -> Option<String> {
-    let candidates = [
-        "C:/Windows/Fonts/msyh.ttc",
-        "C:/Windows/Fonts/simhei.ttf",
-        "C:/Windows/Fonts/arial.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/System/Library/Fonts/PingFang.ttc",
-    ];
-    candidates.iter().find(|p| std::path::Path::new(p).exists()).map(|s| s.to_string())
-}
-
-/// Overlay animation text elements onto the video using FFmpeg drawtext.
-fn apply_animation_overlay(
-    input: &Path,
+/// Concatenate clips with crossfade (xfade) transitions.
+fn concat_with_xfade(
+    clips: &[PathBuf],
+    durations: &[f64],
     output: &Path,
-    timeline: &vidcraft_animation::AnimationTimeline,
-    _style: &StyleProfile,
-    _config: &ExportConfig,
+    xfade_dur: f64,
+    config: &ExportConfig,
 ) -> Result<(), ComposerError> {
-    if timeline.elements.is_empty() {
-        // Nothing to overlay — just copy
-        return std::fs::copy(input, output)
-            .map(|_| ())
-            .map_err(|e| ComposerError::Io(e.to_string()));
+    let n = clips.len();
+    if n < 2 { return concatenate_clips(clips[0].parent().unwrap(), output, &StyleProfile::new("x")); }
+
+    let mut inputs: Vec<String> = Vec::new();
+    for c in clips {
+        inputs.push("-i".into());
+        inputs.push(c.to_string_lossy().to_string());
     }
 
-    // Windows ffmpeg has no fontconfig default config — pass an explicit fontfile
-    let font_prefix = match find_default_font() {
-        Some(f) => format!("fontfile='{}':", f.replace(':', "\\:")),
-        None => String::new(),
-    };
-
-    let mut filters: Vec<String> = Vec::new();
-    for el in &timeline.elements {
-        let start = el.keyframes.entrance.start_sec;
-        let end = el.keyframes.exit.start_sec + el.keyframes.exit.duration_sec;
-        let content = el.content
-            .replace('\\', "\\\\")
-            .replace('\'', "\\'")
-            .replace(':', "\\:")
-            .replace('%', "\\%")
-            .replace('\n', " ");
-        if content.trim().is_empty() { continue; }
-
-        let fontsize = (el.style.font_size.unwrap_or(40.0) as u32).clamp(20, 120);
-        let color = el.style.color.clone().unwrap_or_else(|| "#FFFFFF".into());
-        let color = if color.starts_with('#') { color } else { format!("#{}", color) };
-
-        filters.push(format!(
-            "drawtext={}text='{}':fontcolor={}:fontsize={}:x=(w-text_w)/2:y=h*{}:enable='between(t,{:.2},{:.2})':box=1:boxcolor=black@0.35:boxborderw=8",
-            font_prefix, content, color, fontsize, el.keyframes.entrance.to_state.y.clamp(0.0, 0.9), start, end
+    // Build xfade chain: [0:v][1:v]xfade=...[vx1]; [vx1][2:v]xfade=...[vout]
+    let mut chains: Vec<String> = Vec::new();
+    let mut vprev = "[0:v]".to_string();
+    let mut elapsed = durations[0];
+    for i in 1..n {
+        let offset = (elapsed - xfade_dur).max(0.0);
+        let label = if i == n - 1 { "[vout]".to_string() } else { format!("[vx{}]", i) };
+        chains.push(format!(
+            "{}[{}:v]xfade=transition=fade:duration={:.2}:offset={:.2}{}",
+            vprev, i, xfade_dur, offset, label
         ));
+        vprev = label;
+        elapsed += durations[i] - xfade_dur;
     }
 
-    if filters.is_empty() {
-        return std::fs::copy(input, output).map(|_| ()).map_err(|e| ComposerError::Io(e.to_string()));
+    // Audio: matching acrossfade chain so audio length == video length
+    let mut aprev = "[0:a]".to_string();
+    for i in 1..n {
+        let label = if i == n - 1 { "[aout]".to_string() } else { format!("[ax{}]", i) };
+        chains.push(format!("{}[{}:a]acrossfade=d={:.2}{}", aprev, i, xfade_dur, label));
+        aprev = label;
     }
+    let filter = chains.join(";");
 
-    let vf = filters.join(",");
-    run_ffmpeg(&[
-        "-y", "-i", &input.to_string_lossy(),
-        "-vf", &vf, "-c:v", "libx264", "-pix_fmt", "yuv420p",
-        "-c:a", "copy", &output.to_string_lossy(),
-    ])
-    .or_else(|_| {
-        // drawtext might not be available (no fontconfig on some builds); fall back to raw copy
-        tracing::warn!("Animation overlay failed (drawtext unavailable?), continuing without overlay");
-        std::fs::copy(input, output).map(|_| ()).map_err(|e| ComposerError::Io(e.to_string()))
-    })
+    let mut args: Vec<String> = vec!["-y".into()];
+    args.extend(inputs);
+    args.push("-filter_complex".into());
+    args.push(filter);
+    args.push("-map".into()); args.push("[vout]".into());
+    args.push("-map".into()); args.push("[aout]".into());
+    args.push("-c:v".into()); args.push("libx264".into());
+    args.push("-pix_fmt".into()); args.push("yuv420p".into());
+    args.push("-r".into()); args.push("30".into());
+    args.push("-s".into()); args.push(format!("{}x{}", config.width, config.height));
+    args.push("-c:a".into()); args.push("aac".into());
+    args.push("-b:a".into()); args.push("128k".into());
+    args.push("-shortest".into());
+    args.push(output.to_string_lossy().to_string());
+
+    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    run_ffmpeg(&arg_refs)
 }
 
-/// Re-encode video to target platform specification, optionally mixing BGM.
+/// Re-encode video to target platform specification, optionally mixing BGM
+/// (with the volume from style.audio.bgm.volume_db).
 fn reencode_to_platform(
     input: &Path,
     output: &Path,
@@ -343,7 +494,7 @@ fn reencode_to_platform(
         _ => "libx264",
     };
     let scale = format!(
-        "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black",
+        "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black,fps=30",
         config.width, config.height, config.width, config.height
     );
     let bitrate = format!("{}M", config.bitrate_mbps);
@@ -352,11 +503,11 @@ fn reencode_to_platform(
         "-y".into(), "-i".into(), input.to_string_lossy().to_string(),
     ];
 
-    if let Some(bgm) = bgm_path {
-        if bgm.exists() {
-            args.push("-stream_loop".into()); args.push("-1".into());
-            args.push("-i".into()); args.push(bgm.to_string_lossy().to_string());
-        }
+    let bgm_present = bgm_path.map_or(false, |p| p.exists());
+    if bgm_present {
+        let bgm = bgm_path.unwrap();
+        args.push("-stream_loop".into()); args.push("-1".into());
+        args.push("-i".into()); args.push(bgm.to_string_lossy().to_string());
     }
 
     args.extend([
@@ -366,19 +517,18 @@ fn reencode_to_platform(
         "-pix_fmt".into(), "yuv420p".into(),
     ]);
 
-    if bgm_path.map_or(false, |p| p.exists()) {
+    if bgm_present {
         let vol_db = style.audio.bgm.volume_db.unwrap_or(-18.0);
         let vol = (10f64).powf(vol_db / 20.0);
         args.extend([
             "-filter_complex".into(),
-            format!("[0:a][1:a]amix=inputs=2:duration=first[aout]"),
+            format!("[1:a]volume={:.4}[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=0[aout]", vol),
             "-map".into(), "0:v".into(),
             "-map".into(), "[aout]".into(),
             "-c:a".into(), "aac".into(),
             "-b:a".into(), "128k".into(),
             "-shortest".into(),
         ]);
-        let _ = vol; // volume factor reserved for future per-track control
     } else {
         args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "128k".into()]);
     }

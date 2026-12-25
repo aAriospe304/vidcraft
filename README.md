@@ -85,7 +85,14 @@ cargo build --release
 
 # 导出 64 个内置博主类型预设 .style
 ./target/release/vidcraft presets --out styles/
+
+# 风格混搭（把 donor 的 color/transitions 字段混入 base）
+./target/release/vidcraft mix base.style donor.style --fields color,transitions -o mixed.style
 ```
+
+生成命令支持 `--materials`（用户素材，可多个）、`--bgm`（背景音乐）、`--duration`（目标时长）、
+`--platform`（6 平台）、`--blogger-type`（博主类型码）。未配置 API Key 时自动降级为离线模式
+（模板分镜 + 占位素材或用户素材）。
 
 ### 配置 AI API Key
 

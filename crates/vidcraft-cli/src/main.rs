@@ -98,6 +98,23 @@ enum Commands {
         out: String,
     },
 
+    /// Mix style fields from a donor style into a base style (e.g. base rhythm + donor color)
+    Mix {
+        /// Base style file (keeps all fields not replaced)
+        base: String,
+
+        /// Donor style file (fields are copied from here)
+        donor: String,
+
+        /// Comma-separated fields to copy: color,rhythm,transitions,typography,audio,composition,camera,mood,branding,template
+        #[arg(long, default_value = "color")]
+        fields: String,
+
+        /// Output path
+        #[arg(short, long, default_value = "mixed.style")]
+        output: String,
+    },
+
     /// Interact with the style marketplace
     Market {
         #[command(subcommand)]
@@ -292,6 +309,30 @@ async fn main() -> anyhow::Result<()> {
                 count += 1;
             }
             tracing::info!("Exported {} preset styles to {}", count, out_dir.display());
+        }
+
+        Commands::Mix { base, donor, fields, output } => {
+            let base_json = std::fs::read_to_string(&base)?;
+            let donor_json = std::fs::read_to_string(&donor)?;
+            let mut base_val: serde_json::Value = serde_json::from_str(&base_json)
+                .map_err(|e| anyhow::anyhow!("invalid base style JSON: {}", e))?;
+            let donor_val: serde_json::Value = serde_json::from_str(&donor_json)
+                .map_err(|e| anyhow::anyhow!("invalid donor style JSON: {}", e))?;
+
+            let mut copied = Vec::new();
+            for field in fields.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                if let Some(v) = donor_val.get(field) {
+                    base_val[field] = v.clone();
+                    copied.push(field.to_string());
+                } else {
+                    tracing::warn!("Field '{}' not found in donor style", field);
+                }
+            }
+            if let Some(name) = base_val.get_mut("style_name") {
+                *name = serde_json::Value::String(format!("{} (mixed)", name.as_str().unwrap_or("style")));
+            }
+            std::fs::write(&output, serde_json::to_string_pretty(&base_val)?)?;
+            tracing::info!("Mixed {} field(s) from {} into {} -> {}", copied.len(), donor, base, output);
         }
 
         Commands::Market { action } => {

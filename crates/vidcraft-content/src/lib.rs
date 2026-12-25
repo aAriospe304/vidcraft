@@ -151,12 +151,12 @@ impl MaterialCurator {
         let mut map = MaterialMap { shots: Vec::new() };
 
         for shot in &storyboard.shots {
-            // Try to match from user materials first
-            let matched = user_materials.iter()
-                .find(|_| {
-                    // Simple heuristic: if we have user materials, use the first N evenly
-                    shot.shot_id as usize <= user_materials.len()
-                });
+            // Round-robin through user materials: shot 1 → material 0, shot 2 → material 1, ...
+            let matched = if user_materials.is_empty() {
+                None
+            } else {
+                user_materials.get((shot.shot_id as usize - 1) % user_materials.len())
+            };
 
             if let Some(path) = matched {
                 map.shots.push(MaterialEntry {

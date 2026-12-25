@@ -186,44 +186,95 @@ impl TemplateFiller {
         Ok(results)
     }
 
-    /// Render a single template item to video using FFmpeg drawtext.
+    /// Render a single template item to video using the extracted template structure:
+/// segment windows from template.structure set where each element appears, and
+/// keyword-triggered animations become a highlight banner in the info window.
     fn render_template_item(
         &self,
         text: &str,
         _keywords: &[String],
-        _animations: &[String],
+        animations: &[String],
         output: &Path,
         config: &vidcraft_composer::ExportConfig,
     ) -> Result<(), TemplateError> {
-        // Create a simple video with text overlay using FFmpeg
-        // Generate a solid background + text overlay
         let _ = &self.temp_dir;
+        let total = 5.0f64;
+
+        // Segment windows in seconds from the extracted template structure
+        let mut windows: Vec<(f64, f64, String)> = Vec::new();
+        for s in &self.template.structure {
+            let start = (s.start_percent / 100.0 * total).clamp(0.0, total);
+            let end = (s.end_percent / 100.0 * total).clamp(0.0, total);
+            if end > start + 0.05 {
+                windows.push((start, end, s.name.clone()));
+            }
+        }
+        if windows.is_empty() {
+            windows = vec![
+                (0.0, total * 0.08, "intro".into()),
+                (total * 0.08, total * 0.35, "content".into()),
+                (total * 0.35, total * 0.70, "info".into()),
+                (total * 0.70, total, "cta".into()),
+            ];
+        }
+
         let fontcolor = self.style.typography.color_palette.first()
             .cloned()
-            .unwrap_or_else(|| "white".into());
-        let fontcolor = if fontcolor.starts_with('#') { fontcolor } else { fontcolor };
+            .unwrap_or_else(|| "#FFFFFF".into());
+        let fontcolor = if fontcolor.starts_with('#') { fontcolor } else { format!("#{}", fontcolor) };
         let font_prefix = vidcraft_composer::find_default_font()
             .map(|f| format!("fontfile='{}':", f.replace(':', "\\:")))
             .unwrap_or_default();
-        let drawtext = format!(
-            "drawtext={}text='{}':fontcolor={}:fontsize=48:x=(w-text_w)/2:y=(h-text_h)/2:box=1:boxcolor=black@0.5:boxborderw=10",
-            font_prefix,
-            text.replace("'", "'\\''").replace(":", "\\:"),
-            fontcolor
-        );
 
+        let full = vidcraft_composer::escape_drawtext(text);
+        let headline: String = text.chars().take(18).collect();
+        let headline = vidcraft_composer::escape_drawtext(&headline);
+        let highlight = if animations.is_empty() {
+            String::new()
+        } else {
+            vidcraft_composer::escape_drawtext(&animations.join(" · "))
+        };
+
+        let mut filters: Vec<String> = Vec::new();
+        let last_idx = windows.len().saturating_sub(1);
+        for (idx, (start, end, name)) in windows.iter().enumerate() {
+            let (content, size) = if idx == 0 {
+                (headline.as_str(), 64)
+            } else if idx == last_idx {
+                ("关注 · 点赞 · 收藏", 48)
+            } else if name.contains("info") || name.contains("data") || name.contains("overlay") {
+                (if highlight.is_empty() { full.as_str() } else { highlight.as_str() }, 56)
+            } else {
+                (full.as_str(), 44)
+            };
+            if content.is_empty() { continue; }
+            filters.push(format!(
+                "drawtext={}text='{}':fontcolor={}:fontsize={}:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t,{:.2},{:.2})':box=1:boxcolor=black@0.5:boxborderw=10",
+                font_prefix, content, fontcolor, size,
+                start, (end - 0.03).max(*start)
+            ));
+        }
+
+        if filters.is_empty() {
+            filters.push(format!(
+                "drawtext={}text='{}':fontcolor={}:fontsize=44:x=(w-text_w)/2:y=(h-text_h)/2",
+                font_prefix, full, fontcolor
+            ));
+        }
+
+        let vf = filters.join(",");
         let status = std::process::Command::new("ffmpeg")
             .args(["-y", "-f", "lavfi", "-i"])
-            .arg(format!("color=c=black:s={}x{}:d=5", config.width, config.height))
-            .args(["-vf", &drawtext])
+            .arg(format!("color=c=0x101828:s={}x{}:d={:.2}", config.width, config.height, total))
+            .args(["-vf", &vf])
             .args(["-c:v", match config.codec.as_str() {
                 "h265" => "libx265",
                 "av1" => "libaom-av1",
                 _ => "libx264",
             }])
             .args(["-b:v", &format!("{}M", config.bitrate_mbps)])
-            .args(["-pix_fmt", "yuv420p"])
-            .args(["-t", "5"])
+            .args(["-pix_fmt", "yuv420p", "-r", "30", "-t"])
+            .arg(format!("{:.2}", total))
             .arg(output)
             .output()
             .map_err(|e| TemplateError::FfmpegNotFound(e.to_string()))?;
@@ -359,9 +410,9 @@ fn extract_keywords(text: &str) -> Vec<String> {
 
     // Extract known trigger keywords
     let trigger_words = [
-        "绝杀", "涨停", "暴跌", "发布", "上市", "开售", "闭眼入", "平替",
+        "比分", "绝杀", "涨停", "暴跌", "发布", "上市", "开售", "闭眼入", "平替",
         "必点", "几块钱", "回购", "酥脆", "好吃", "反转", "高能", "泪目",
-        "恋情", "分手", "官宣", "塌房", "突发", "地震", "政策",
+        "恋情", "分手", "官宣", "塌房", "突发", "地震", "政策", "价格", "新品",
     ];
 
     for word in &trigger_words {

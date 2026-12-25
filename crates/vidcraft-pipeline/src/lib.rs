@@ -3,15 +3,23 @@
 //! Wires the engines together into the full generation pipeline:
 //!   1. Style:      load .style / extract from reference video / default for blogger type
 //!   2. Storyboard: LLM storyboard planner (or offline template fallback)
-//!   3. Materials:  curate user materials, generate missing shots (AI image or placeholder)
-//!   4. Animation:  build keyframe timeline from cues + style
-//!   5. Compose:    color grade + concat + overlay + export
-//!   6. Review:     re-analyze output video, compute style similarity score
+//!   3. Materials:  curate user materials (round-robin), generate missing shots
+//!                  (AI image if configured, otherwise placeholder clip)
+//!   4. Animation:  build keyframe timeline (per-shot cues offset by shot start,
+//!                  shots without cues get cues from the blogger-type animation preset)
+//!   5. Compose:    grade + trim to shot durations + transitions + overlay + export
+//!   6. Review:     re-analyze output video, compute style similarity, and
+//!                  rework (adjust grade) up to 3 rounds when below 0.85
 
 use vidcraft_core::pipeline::{determine_mode, PipelineInput, PipelineMode, PipelineOutput};
 use vidcraft_core::style::StyleProfile;
 use vidcraft_core::VidCraftConfig;
 use std::path::{Path, PathBuf};
+
+/// Similarity threshold for the quality review gate.
+const REVIEW_THRESHOLD: f64 = 0.85;
+/// Maximum compose/review rounds.
+const MAX_REVIEW_ROUNDS: u32 = 3;
 
 /// The full pipeline orchestrator.
 pub struct PipelineOrchestrator {
@@ -50,6 +58,7 @@ impl PipelineOrchestrator {
         // ── Step 3: Materials ──────────────────────────────────
         let work_dir = std::env::temp_dir().join(format!("vidcraft_run_{}", std::process::id()));
         let material_dir = work_dir.join("materials");
+        let _ = std::fs::remove_dir_all(&material_dir);
         std::fs::create_dir_all(&material_dir)
             .map_err(|e| PipelineError::Io(format!("create material dir: {}", e)))?;
 
@@ -57,36 +66,58 @@ impl PipelineOrchestrator {
         let map = curator.curate(&storyboard, &input.user_materials);
 
         let mut shot_files: Vec<(u32, PathBuf, f64)> = Vec::new();
+        let mut generated_images = 0u32;
         for entry in &map.shots {
             let shot = storyboard.shots.iter().find(|s| s.shot_id == entry.shot_id).unwrap();
             let out = material_dir.join(format!("shot_{:03}.mp4", entry.shot_id));
 
             match &entry.clip_path {
                 Some(path) if Path::new(path).exists() => {
-                    // Copy user material to material dir
                     std::fs::copy(path, &out).map_err(|e| PipelineError::Io(format!("copy material: {}", e)))?;
                     shot_files.push((entry.shot_id, out, shot.duration_sec));
                 }
                 _ => {
-                    // Generate a placeholder clip (solid color + description overlay)
                     let desc = entry.generation_prompt.as_deref().unwrap_or(&shot.visual_description);
-                    generate_placeholder_clip(&out, desc, shot.duration_sec, &style)?;
-                    shot_files.push((entry.shot_id, out, shot.duration_sec));
+                    // Try AI image generation first (needs an image API key)
+                    let mut used_ai = false;
+                    if gateway.image_available() {
+                        let img_path = material_dir.join(format!("shot_{:03}.png", entry.shot_id));
+                        match gateway.generate_image(desc, "1024x1024").await {
+                            Ok(bytes) if !bytes.is_empty() => {
+                                if std::fs::write(&img_path, &bytes).is_ok() {
+                                    shot_files.push((entry.shot_id, img_path, shot.duration_sec));
+                                    generated_images += 1;
+                                    used_ai = true;
+                                }
+                            }
+                            Err(e) => tracing::warn!("AI image generation failed: {}", e),
+                            _ => {}
+                        }
+                    }
+                    if !used_ai {
+                        generate_placeholder_clip(&out, desc, shot.duration_sec, &style)?;
+                        shot_files.push((entry.shot_id, out, shot.duration_sec));
+                    }
                 }
             }
         }
-        tracing::info!("Materials ready: {} shots", shot_files.len());
+        if generated_images > 0 {
+            messages.push(format!("AI generated {} images for missing shots", generated_images));
+        }
+        tracing::info!("Materials ready: {} shots ({} AI images)", shot_files.len(), generated_images);
 
         // ── Step 4: Animation timeline ─────────────────────────
+        // Cues from the storyboard are per-shot relative times — offset by the
+        // cumulative shot duration. Shots without cues get cues from the
+        // blogger-type animation preset.
         let director = vidcraft_animation::AnimationDirector::new();
-        let all_cues: Vec<vidcraft_core::AnimationCue> = storyboard.shots.iter()
-            .flat_map(|s| s.animation_cues.iter())
-            .cloned()
-            .collect();
+        let preset = vidcraft_animation::presets::preset_for_blogger_code(&style.blogger_type.primary)
+            .unwrap_or_else(vidcraft_animation::presets::default_preset);
+        let all_cues = build_timeline_cues(&storyboard, preset);
         let timeline = director.build_timeline(&all_cues, &style);
-        tracing::info!("Animation timeline: {} elements", timeline.elements.len());
+        tracing::info!("Animation timeline: {} elements (preset: {})", timeline.elements.len(), preset.name);
 
-        // ── Step 5: Compose ────────────────────────────────────
+        // ── Step 5+6: Compose + quality review loop ────────────
         let composer = vidcraft_composer::Composer::new();
         let platform = input.platform.as_deref()
             .and_then(vidcraft_composer::ExportPlatform::from_str)
@@ -101,36 +132,85 @@ impl PipelineOrchestrator {
             }
         }
 
+        let shot_durations: Vec<f64> = shot_files.iter().map(|(_, _, d)| *d).collect();
         let bgm_path = input.bgm_path.as_deref().map(Path::new);
-        let result = composer.compose(
-            &style,
-            &material_dir,
-            &timeline,
-            &export_config,
-            bgm_path,
-            out_path,
-        ).await?;
-        tracing::info!("Composed: {} ({} bytes)", result.output_path, result.file_size_bytes);
 
-        // ── Step 6: Quality review (similarity) ────────────────
-        let mut similarity = 0.0;
+        let mut current_style = style.clone();
+        let mut similarity = 0.0f64;
         let mut review_rounds = 0u32;
-        match vidcraft_style::StyleAnalyzer::new().extract(
-            vidcraft_style::StyleExtractionConfig {
-                video_path: input.output_path.clone(),
-                user_hint: None,
-                extraction_depth: vidcraft_style::ExtractionDepth::VisualOnly,
-                keyframe_count: 12,
-            },
-            None,
-        ).await {
-            Ok(generated) => {
-                similarity = style.similarity_to(&generated);
-                review_rounds = 1;
-                messages.push(format!("Style similarity: {:.2}", similarity));
+        let mut best_sim = 0.0f64;
+        let mut best_style = style.clone();
+
+        loop {
+            let result = composer.compose(
+                &current_style,
+                &material_dir,
+                &shot_durations,
+                &timeline,
+                &export_config,
+                bgm_path,
+                out_path,
+            ).await?;
+            review_rounds += 1;
+            tracing::info!(
+                "Compose round {}: {} ({:.1}s, {} bytes)",
+                review_rounds, result.output_path, result.duration_sec, result.file_size_bytes
+            );
+
+            match vidcraft_style::StyleAnalyzer::new().extract(
+                vidcraft_style::StyleExtractionConfig {
+                    video_path: input.output_path.clone(),
+                    user_hint: None,
+                    extraction_depth: vidcraft_style::ExtractionDepth::VisualOnly,
+                    keyframe_count: 12,
+                },
+                None,
+            ).await {
+                Ok(generated) => {
+                    similarity = current_style.similarity_to(&generated);
+                    messages.push(format!("Review round {}: similarity {:.2}", review_rounds, similarity));
+                    if similarity > best_sim {
+                        best_sim = similarity;
+                        best_style = current_style.clone();
+                    }
+                    if best_sim >= REVIEW_THRESHOLD || review_rounds >= MAX_REVIEW_ROUNDS {
+                        break;
+                    }
+                    // Rework: damped nudge of saturation / contrast toward the measured gap
+                    let sat_t = current_style.color.saturation;
+                    let sat_m = generated.color.saturation;
+                    current_style.color.saturation = (sat_t + 0.5 * (sat_t - sat_m)).clamp(0.0, 1.0);
+                    let con_t = current_style.color.contrast;
+                    let con_m = generated.color.contrast;
+                    current_style.color.contrast = (con_t + 0.5 * (con_t - con_m)).clamp(0.1, 1.0);
+                    tracing::info!(
+                        "Similarity {:.2} < {:.2}: adjusting grade (sat {:.2}→{:.2}, contrast {:.2}→{:.2})",
+                        similarity, REVIEW_THRESHOLD,
+                        sat_t, current_style.color.saturation,
+                        con_t, current_style.color.contrast
+                    );
+                }
+                Err(e) => {
+                    messages.push(format!("Quality review skipped: {}", e));
+                    break;
+                }
             }
-            Err(e) => {
-                messages.push(format!("Quality review skipped: {}", e));
+        }
+
+        // If an earlier round scored best, re-compose once with that style so the
+        // delivered video matches the reported (best) similarity.
+        if review_rounds > 1 && best_sim > similarity {
+            if let Ok(_) = composer.compose(
+                &best_style,
+                &material_dir,
+                &shot_durations,
+                &timeline,
+                &export_config,
+                bgm_path,
+                out_path,
+            ).await {
+                similarity = best_sim;
+                messages.push(format!("Reverted to best round output (similarity {:.2})", similarity));
             }
         }
 
@@ -184,6 +264,41 @@ impl PipelineOrchestrator {
         messages.push("Using generic default style".into());
         Ok(StyleProfile::new("default"))
     }
+}
+
+/// Build the global animation cue list:
+/// - storyboard cues are per-shot relative → offset by cumulative shot duration
+/// - shots without any cue get cues synthesized from the animation preset
+///   (spread over the first 80% of the shot)
+fn build_timeline_cues(
+    storyboard: &vidcraft_content::Storyboard,
+    preset: &vidcraft_animation::presets::AnimationPreset,
+) -> Vec<vidcraft_core::AnimationCue> {
+    let mut cues = Vec::new();
+    let mut cursor = 0.0f64;
+
+    for shot in &storyboard.shots {
+        if shot.animation_cues.is_empty() {
+            let n = preset.elements.len().max(1) as f64;
+            for (i, el) in preset.elements.iter().enumerate() {
+                let rel = ((i as f64 + 0.5) / n) * shot.duration_sec * 0.8;
+                cues.push(vidcraft_core::AnimationCue {
+                    time_sec: cursor + rel.min((shot.duration_sec - 0.6).max(0.0)),
+                    animation: el.animation.to_string(),
+                    content: el.content.to_string(),
+                });
+            }
+        } else {
+            for cue in &shot.animation_cues {
+                let mut c = cue.clone();
+                c.time_sec = cursor + c.time_sec.max(0.0);
+                cues.push(c);
+            }
+        }
+        cursor += shot.duration_sec;
+    }
+
+    cues
 }
 
 /// Generate a placeholder clip for shots without material:
@@ -266,4 +381,66 @@ pub enum PipelineError {
 
     #[error("I/O error: {0}")]
     Io(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcraft_content::{Shot, Storyboard};
+    use vidcraft_core::AnimationCue;
+
+    fn shot(id: u32, dur: f64, cues: Vec<AnimationCue>) -> Shot {
+        Shot {
+            shot_id: id,
+            duration_sec: dur,
+            shot_type: "medium".into(),
+            visual_description: "test".into(),
+            transition_from_previous: "cut".into(),
+            animation_cues: cues,
+            subtitle_text: String::new(),
+        }
+    }
+
+    #[test]
+    fn test_cues_offset_by_shot_start() {
+        let sb = Storyboard {
+            total_duration_sec: 10.0,
+            shots: vec![
+                shot(1, 4.0, vec![AnimationCue { time_sec: 0.5, animation: "a".into(), content: "x".into() }]),
+                shot(2, 6.0, vec![AnimationCue { time_sec: 1.0, animation: "b".into(), content: "y".into() }]),
+            ],
+        };
+        let preset = vidcraft_animation::presets::default_preset();
+        let cues = build_timeline_cues(&sb, preset);
+        assert_eq!(cues.len(), 2);
+        assert!((cues[0].time_sec - 0.5).abs() < 1e-9);
+        // second cue must be offset by the first shot's 4.0s duration
+        assert!((cues[1].time_sec - 5.0).abs() < 1e-9, "got {}", cues[1].time_sec);
+    }
+
+    #[test]
+    fn test_empty_cues_synthesized_from_preset() {
+        let sb = Storyboard {
+            total_duration_sec: 4.0,
+            shots: vec![shot(1, 4.0, vec![])],
+        };
+        let preset = vidcraft_animation::presets::default_preset();
+        let cues = build_timeline_cues(&sb, preset);
+        assert_eq!(cues.len(), preset.elements.len());
+        assert!(cues.iter().all(|c| c.time_sec >= 0.0 && c.time_sec < 4.0));
+    }
+
+    #[test]
+    fn test_multi_shot_preset_cues_stay_in_shot_window() {
+        let sb = Storyboard {
+            total_duration_sec: 8.0,
+            shots: vec![shot(1, 4.0, vec![]), shot(2, 4.0, vec![])],
+        };
+        let preset = vidcraft_animation::presets::default_preset();
+        let cues = build_timeline_cues(&sb, preset);
+        let n = preset.elements.len();
+        assert_eq!(cues.len(), 2 * n);
+        assert!(cues[..n].iter().all(|c| c.time_sec < 4.0));
+        assert!(cues[n..].iter().all(|c| c.time_sec >= 4.0 && c.time_sec < 8.0));
+    }
 }
