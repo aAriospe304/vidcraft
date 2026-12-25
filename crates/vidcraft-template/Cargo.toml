@@ -8,6 +8,7 @@ description = "Template engine: structure detection, keyword-to-animation mappin
 [dependencies]
 vidcraft-core.workspace = true
 vidcraft-style.workspace = true
+vidcraft-composer.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

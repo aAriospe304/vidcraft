@@ -69,6 +69,11 @@ pub struct StyleProfile {
 
     /// Extraction metadata.
     pub meta: ExtractionMeta,
+
+    /// Pipeline messages and warnings.
+    #[serde(default)]
+    #[serde(skip)]
+    pub messages: Vec<String>,
 }
 
 fn default_version() -> String {
@@ -559,6 +564,7 @@ impl StyleProfile {
                 editable_params: vec![],
                 locked_params: vec![],
             },
+            messages: vec![],
         }
     }
 

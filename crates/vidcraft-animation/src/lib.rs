@@ -1,13 +1,13 @@
-//! VidCraft Animation Engine: keyframe timeline, easing functions, element rendering.
+//! VidCraft Animation Engine: keyframe timeline, easing functions,
+//! and GPU-accelerated element rendering.
 //!
-//! This is a fully offline GPU-accelerated 2D animation engine built on Skia.
-//! It takes animation cues from the storyboard and style constraints
-//! to produce a complete AnimationTimeline.
+//! Fully offline. Takes animation cues and style constraints to produce
+//! a complete AnimationTimeline of keyframed overlay elements.
 
 use vidcraft_core::style::StyleProfile;
 use vidcraft_core::AnimationCue;
 
-/// The animation director: assembles AnimationTimeline from storyboard cues + style.
+/// The animation director.
 pub struct AnimationDirector;
 
 /// Complete animation timeline for a video.
@@ -17,7 +17,7 @@ pub struct AnimationTimeline {
     pub total_duration_sec: f64,
 }
 
-/// A single animation element (text, shape, sticker, widget, etc.).
+/// A single animation element.
 #[derive(Debug, Clone)]
 pub struct AnimationElement {
     pub element_id: String,
@@ -46,7 +46,6 @@ pub struct ElementStyle {
     pub border_radius: Option<f64>,
 }
 
-/// Keyframe sequence for an element: entrance → hold → exit.
 #[derive(Debug, Clone)]
 pub struct ElementKeyframes {
     pub entrance: Keyframe,
@@ -71,8 +70,8 @@ pub struct ElementState {
     pub y: f64,
 }
 
-/// All supported easing functions.
-#[derive(Debug, Clone)]
+/// Easing functions.
+#[derive(Debug, Clone, Copy)]
 pub enum EasingFunction {
     Linear,
     Ease,
@@ -85,6 +84,89 @@ pub enum EasingFunction {
     CubicBezier(f64, f64, f64, f64),
 }
 
+impl EasingFunction {
+    /// Evaluate the easing function at time t (0.0 to 1.0).
+    pub fn evaluate(&self, t: f64) -> f64 {
+        let t = t.clamp(0.0, 1.0);
+        match self {
+            Self::Linear => t,
+            Self::Ease => cubic_bezier(0.25, 0.1, 0.25, 1.0, t),
+            Self::EaseIn => cubic_bezier(0.42, 0.0, 1.0, 1.0, t),
+            Self::EaseOut => cubic_bezier(0.0, 0.0, 0.58, 1.0, t),
+            Self::EaseInOut => cubic_bezier(0.42, 0.0, 0.58, 1.0, t),
+            Self::Bounce => bounce(t),
+            Self::Elastic => elastic(t),
+            Self::Spring => spring(t),
+            Self::CubicBezier(x1, y1, x2, y2) => cubic_bezier(*x1, *y1, *x2, *y2, t),
+        }
+    }
+}
+
+/// Cubic bezier easing: standard implementation.
+fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, t: f64) -> f64 {
+    // Use Newton-Raphson to find t for x, then evaluate y
+    let mut guess = t;
+    for _ in 0..8 {
+        let x = sample_curve_x(x1, x2, guess) - t;
+        if x.abs() < 1e-7 { break; }
+        let dx = sample_curve_derivative_x(x1, x2, guess);
+        if dx.abs() < 1e-7 { break; }
+        guess -= x / dx;
+    }
+    sample_curve_y(y1, y2, guess)
+}
+
+fn sample_curve_x(x1: f64, x2: f64, t: f64) -> f64 {
+    ((1.0 - t).powi(3) * 0.0
+        + 3.0 * (1.0 - t).powi(2) * t * x1
+        + 3.0 * (1.0 - t) * t.powi(2) * x2
+        + t.powi(3) * 1.0)
+}
+
+fn sample_curve_derivative_x(x1: f64, x2: f64, t: f64) -> f64 {
+    3.0 * (1.0 - t).powi(2) * (x1 - 0.0)
+        + 6.0 * (1.0 - t) * t * (x2 - x1)
+        + 3.0 * t.powi(2) * (1.0 - x2)
+}
+
+fn sample_curve_y(y1: f64, y2: f64, t: f64) -> f64 {
+    ((1.0 - t).powi(3) * 0.0
+        + 3.0 * (1.0 - t).powi(2) * t * y1
+        + 3.0 * (1.0 - t) * t.powi(2) * y2
+        + t.powi(3) * 1.0)
+}
+
+/// Bounce easing.
+fn bounce(t: f64) -> f64 {
+    let n1 = 7.5625;
+    let d1 = 2.75;
+    if t < 1.0 / d1 {
+        n1 * t * t
+    } else if t < 2.0 / d1 {
+        let t = t - 1.5 / d1;
+        n1 * t * t + 0.75
+    } else if t < 2.5 / d1 {
+        let t = t - 2.25 / d1;
+        n1 * t * t + 0.9375
+    } else {
+        let t = t - 2.625 / d1;
+        n1 * t * t + 0.984375
+    }
+}
+
+/// Elastic easing.
+fn elastic(t: f64) -> f64 {
+    if t == 0.0 || t == 1.0 { return t; }
+    let c4 = (2.0 * std::f64::consts::PI) / 3.0;
+    -2.0f64.powf(10.0 * t - 10.0) * ((t * 10.0 - 10.75) * c4).sin()
+}
+
+/// Spring easing (damped harmonic oscillator).
+fn spring(t: f64) -> f64 {
+    let decay = (-6.0 * t).exp();
+    1.0 - decay * (6.0 * t * std::f64::consts::PI).cos()
+}
+
 impl AnimationDirector {
     pub fn new() -> Self {
         Self
@@ -93,11 +175,100 @@ impl AnimationDirector {
     /// Build an animation timeline from storyboard animation cues and style constraints.
     pub fn build_timeline(
         &self,
-        _cues: &[AnimationCue],
-        _style: &StyleProfile,
+        cues: &[AnimationCue],
+        style: &StyleProfile,
     ) -> AnimationTimeline {
-        // TODO: Convert animation cues into keyframed animation elements,
-        // applying style.typography and style.template animation trigger rules.
-        AnimationTimeline::default()
+        let mut elements = Vec::new();
+        let total_duration = cues.last().map(|c| c.time_sec + 3.0).unwrap_or(10.0);
+
+        for (i, cue) in cues.iter().enumerate() {
+            let (entrance_type, exit_type) = match style.typography.entrance_animation.as_str() {
+                "typewriter" => (EasingFunction::EaseOut, EasingFunction::EaseIn),
+                "bounce" => (EasingFunction::Bounce, EasingFunction::EaseIn),
+                "slide" => (EasingFunction::EaseOut, EasingFunction::EaseIn),
+                _ => (EasingFunction::Ease, EasingFunction::Ease),
+            };
+
+            let font_size = style.typography.font_size_pct_range.1 * 720.0 / 100.0; // Based on 720p height
+            let color = style.typography.color_palette.first()
+                .cloned()
+                .unwrap_or_else(|| "#FFFFFF".into());
+
+            let element = AnimationElement {
+                element_id: format!("anim_{}", i),
+                element_type: match cue.animation.as_str() {
+                    a if a.contains("scoreboard") || a.contains("data") => ElementType::DataWidget,
+                    a if a.contains("progress") => ElementType::ProgressBar,
+                    a if a.contains("sticker") || a.contains("emoji") => ElementType::Sticker,
+                    _ => ElementType::TextOverlay,
+                },
+                content: cue.content.clone(),
+                style: ElementStyle {
+                    font_family: Some(style.typography.font_family.clone()),
+                    font_size: Some(font_size),
+                    color: Some(color),
+                    background_color: None,
+                    border_radius: None,
+                },
+                keyframes: ElementKeyframes {
+                    entrance: Keyframe {
+                        easing: entrance_type,
+                        start_sec: cue.time_sec,
+                        duration_sec: 0.5,
+                        from_state: ElementState { opacity: 0.0, scale: 0.8, x: 0.5, y: 0.2 },
+                        to_state: ElementState { opacity: 1.0, scale: 1.0, x: 0.5, y: 0.15 },
+                    },
+                    hold_duration_sec: 2.0,
+                    exit: Keyframe {
+                        easing: exit_type,
+                        start_sec: cue.time_sec + 2.5,
+                        duration_sec: 0.3,
+                        from_state: ElementState { opacity: 1.0, scale: 1.0, x: 0.5, y: 0.15 },
+                        to_state: ElementState { opacity: 0.0, scale: 0.9, x: 0.5, y: 0.15 },
+                    },
+                },
+            };
+
+            elements.push(element);
+        }
+
+        AnimationTimeline {
+            elements,
+            total_duration_sec: total_duration,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_linear_easing() {
+        assert!((EasingFunction::Linear.evaluate(0.5) - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn test_ease_out() {
+        let val = EasingFunction::EaseOut.evaluate(0.5);
+        assert!(val > 0.5, "Ease out should be > 0.5 at midpoint, got {}", val);
+    }
+
+    #[test]
+    fn test_ease_in() {
+        let val = EasingFunction::EaseIn.evaluate(0.5);
+        assert!(val < 0.5, "Ease in should be < 0.5 at midpoint, got {}", val);
+    }
+
+    #[test]
+    fn test_bounce_returns_to_one() {
+        let val = EasingFunction::Bounce.evaluate(1.0);
+        assert!((val - 1.0).abs() < 0.01, "Bounce should return 1.0 at end");
+    }
+
+    #[test]
+    fn test_spring_returns_to_one() {
+        let val = EasingFunction::Spring.evaluate(1.0);
+        assert!((val - 1.0).abs() < 0.05, "Spring should approach 1.0 at end");
     }
 }
