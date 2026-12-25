@@ -417,13 +417,6 @@ fn compute_overall_confidence(profile: &StyleProfile) -> f64 {
     if count == 0.0 { 0.0 } else { sum / count }
 }
 
-/// Add a `messages` field to StyleProfile for pipeline metadata.
-/// Note: This is a method available via a trait or direct modification.
-pub trait StyleProfileExt {
-    fn messages(&self) -> &[String];
-    fn messages_mut(&mut self) -> &mut Vec<String>;
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum StyleError {
     #[error("Video file not found: {0}")]
@@ -435,6 +428,4 @@ pub enum StyleError {
     #[error("LLM fusion failed: {0}")]
     LlmFailed(String),
 
-    #[error("Not implemented")]
-    NotImplemented,
 }
