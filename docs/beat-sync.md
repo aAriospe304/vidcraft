@@ -50,7 +50,7 @@ vidcraft generate "沉浸式下厨" -s styles/C1ImmersiveCooking.style \
 * **Voice** — 每个断句一个镜头，超过 `max_shot_sec` 的句子均分，句间停顿保留为独立镜头（画面不会停在静止感最强的空镜上）；句界在容差内吸附到拍点。
 * **Hybrid**（默认，配音 + BGM 都有）— 人声断句吸附到拍点（容差放大到 `max(0.12, 拍长×0.35)`，上限 0.30 s），**长停顿里用拍点补切**，让没说话的地方画面也踩着鼓点。
 
-产物 `EditPlan` 里带 `shots[]`（起止 + 时长）、`captions[]`（时间窗 + 文本）、`snapped_cuts`（几个切点正好落在拍上）。管线把它直接当作分镜，动画 cue 之后也会被吸附到最近拍点（`rhythm.beat_sync.pulse`）。
+产物 `EditPlan` 里带 `shots[]`（起止 + 时长）、`captions[]`（时间窗 + 文本）、`snapped_cuts`（几个切点正好落在拍上）。管线把它直接当作分镜；`rhythm.beat_sync.pulse` 打开时，动画 cue 也会被吸附到最近的拍点，于是文字/贴纸是在重拍上弹出来的，而不是随便漂着。
 
 ## 3. 可调参数（这就是「自由调节」）
 
@@ -75,7 +75,7 @@ vidcraft generate "沉浸式下厨" -s styles/C1ImmersiveCooking.style \
     "beats_per_cut": 4,
     "snap_tolerance_sec": 0.12,
     "min_shot_sec": 0.6,
-    "pulse": true
+    "pulse": true      // 动画 cue 吸附到拍点（重拍弹出）
   }
 }
 ```

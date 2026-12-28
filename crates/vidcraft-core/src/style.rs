@@ -156,7 +156,7 @@ pub struct BeatSyncProfile {
     pub snap_tolerance_sec: f64,
     /// Shortest shot allowed when snapping, in seconds.
     pub min_shot_sec: f64,
-    /// Emit a scale pulse animation on every downbeat.
+    /// Snap animation cues onto the beat grid so elements pop on the beat.
     pub pulse: bool,
 }
 
