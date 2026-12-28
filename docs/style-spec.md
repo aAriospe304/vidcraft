@@ -57,6 +57,16 @@
 | 品牌 | `branding` | logo/水印/口头禅/片头片尾 |
 | 平台 | `platform` | 原生比例、安全区域 |
 
+### 各维度的提取来源
+
+| 维度 | 离线自动提取 | 需 LLM | 备注 |
+|---|:--:|:--:|---|
+| rhythm / color / transitions / composition / audio / template | ✅ | | 纯本地分析 |
+| camera（景别分布） | 部分 | | 由构图推断，运镜光流待实现 |
+| typography / branding | | ✅（规划中） | 未提取时为默认值，confidence 0 |
+| blogger_type / mood | | ✅ | LLM 融合时填充；离线时为默认值 |
+| platform | | | 由 aspect_ratio 推导 |
+
 ### 置信度
 
 每个维度和子参数都有 `confidence` 字段（0.0-1.0）：
