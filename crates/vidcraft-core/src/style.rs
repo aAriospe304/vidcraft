@@ -116,6 +116,11 @@ pub struct RhythmProfile {
     pub outro_duration_sec: f64,
     /// Extraction confidence.
     pub confidence: f64,
+
+    /// Beat-sync (卡点) defaults for this style. Optional so old `.style` files
+    /// keep loading — `#[serde(default)]` fills it with “disabled”.
+    #[serde(default)]
+    pub beat_sync: BeatSyncProfile,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -138,6 +143,33 @@ pub struct ShotDurationBuckets {
     #[serde(rename = ">15s")]
     #[serde(default)]
     pub gt_15s: f64,
+}
+
+/// Beat-sync / voiceover defaults carried by a style.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BeatSyncProfile {
+    /// Whether `generate` should卡点 by default when a music track is supplied.
+    pub enabled: bool,
+    /// Cut every N beats (None = derive from avg_shot_duration_sec).
+    pub beats_per_cut: Option<u32>,
+    /// Snap tolerance for voiceover phrase boundaries, in seconds.
+    pub snap_tolerance_sec: f64,
+    /// Shortest shot allowed when snapping, in seconds.
+    pub min_shot_sec: f64,
+    /// Emit a scale pulse animation on every downbeat.
+    pub pulse: bool,
+}
+
+impl Default for BeatSyncProfile {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            beats_per_cut: None,
+            snap_tolerance_sec: 0.12,
+            min_shot_sec: 0.6,
+            pulse: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -487,6 +519,7 @@ impl StyleProfile {
                 intro_duration_sec: 0.0,
                 outro_duration_sec: 3.0,
                 confidence: 0.0,
+                beat_sync: BeatSyncProfile::default(),
             },
             color: ColorProfile {
                 temperature: ColorTemperature::Neutral,

@@ -12,6 +12,7 @@ vidcraft-style.workspace = true
 vidcraft-content.workspace = true
 vidcraft-animation.workspace = true
 vidcraft-composer.workspace = true
+vidcraft-beat.workspace = true
 vidcraft-ai-gateway.workspace = true
 tokio.workspace = true
 tracing.workspace = true

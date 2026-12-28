@@ -78,6 +78,76 @@ enum Commands {
         /// Blogger type code hint (e.g. C1ImmersiveCooking)
         #[arg(long)]
         blogger_type: Option<String>,
+
+        /// Your own voiceover recording (wav/mp3/m4a…). Becomes the primary audio
+        /// track and the music is ducked under it.
+        #[arg(long)]
+        voiceover: Option<String>,
+
+        /// Cut picture on the beat of --bgm (音乐卡点)
+        #[arg(long)]
+        beat_sync: bool,
+
+        /// Cut every N beats (implies --beat-sync). Default: derived from the style
+        #[arg(long)]
+        beats_per_cut: Option<u32>,
+
+        /// Max seconds a shot boundary may move to land on a beat (default 0.12)
+        #[arg(long)]
+        snap: Option<f64>,
+
+        /// Caption script: one line per spoken phrase (repeat the flag)
+        #[arg(long = "line")]
+        transcript: Vec<String>,
+
+        /// Print the cut plan and exit without rendering
+        #[arg(long)]
+        cut_list: bool,
+    },
+
+    /// Detect the beat grid (BPM + beat times) of a music track
+    Beats {
+        /// Audio or video file
+        audio: String,
+
+        /// Print every beat time instead of the first few
+        #[arg(long)]
+        all: bool,
+    },
+
+    /// Preview the cut plan for a voiceover / music pair, without rendering
+    Cutlist {
+        /// Music track (beat grid source)
+        #[arg(long)]
+        bgm: Option<String>,
+
+        /// Voiceover recording (phrase source)
+        #[arg(long)]
+        voiceover: Option<String>,
+
+        /// Target duration in seconds (default: the audio length)
+        #[arg(long)]
+        duration: Option<f64>,
+
+        /// Cut every N beats
+        #[arg(long)]
+        beats_per_cut: Option<u32>,
+
+        /// Preferred average shot length in seconds
+        #[arg(long)]
+        avg_shot: Option<f64>,
+
+        /// Snap tolerance for voice boundaries, in seconds
+        #[arg(long, default_value_t = 0.12)]
+        snap: f64,
+
+        /// Minimum shot length in seconds
+        #[arg(long, default_value_t = 0.6)]
+        min_shot: f64,
+
+        /// Emit the plan as JSON
+        #[arg(long)]
+        json: bool,
     },
 
     /// Mass-produce videos from a template style and batch text input
@@ -264,6 +334,12 @@ async fn main() -> anyhow::Result<()> {
             materials,
             bgm,
             blogger_type,
+            voiceover,
+            beat_sync,
+            beats_per_cut,
+            snap,
+            transcript,
+            cut_list,
         } => {
             tracing::info!("Generating video: '{}' with style: {}", text, style);
 
@@ -276,6 +352,12 @@ async fn main() -> anyhow::Result<()> {
                 None => None,
             };
 
+            // --cut-list: analyse, print the plan, render nothing.
+            if cut_list {
+                print_plan(&bgm, &voiceover, duration, beats_per_cut, snap, &transcript)?;
+                return Ok(());
+            }
+
             let orchestrator = vidcraft_pipeline::PipelineOrchestrator::new(config.clone());
             let input = vidcraft_core::PipelineInput {
                 creative_text: text,
@@ -287,6 +369,11 @@ async fn main() -> anyhow::Result<()> {
                 target_duration_sec: duration,
                 output_path: output.clone(),
                 platform: Some(platform),
+                voiceover_path: voiceover,
+                beat_sync: beat_sync || beats_per_cut.is_some(),
+                beats_per_cut,
+                snap_tolerance_sec: snap,
+                transcript,
             };
 
             let result = orchestrator.run(input).await?;
@@ -352,6 +439,69 @@ async fn main() -> anyhow::Result<()> {
 
         Commands::Serve { port } => {
             vidcraft_cli::web::serve(port, config).await?;
+        }
+
+        Commands::Beats { audio, all } => {
+            let grid = vidcraft_beat::beats(&audio)?;
+            if !grid.is_usable() {
+                println!("No stable tempo found in {}", audio);
+                return Ok(());
+            }
+            println!("file       : {}", audio);
+            println!("bpm        : {:.1}", grid.bpm);
+            println!("interval   : {:.3}s", grid.interval_sec);
+            println!("first beat : {:.3}s", grid.offset_sec);
+            println!("beats      : {}", grid.beats.len());
+            println!("confidence : {:.2}", grid.confidence);
+            if all {
+                for (i, b) in grid.beats.iter().enumerate() {
+                    println!(
+                        "  {:>4}  {:8.3}s{}",
+                        i + 1,
+                        b,
+                        if i % grid.beats_per_bar as usize == 0 {
+                            "  ← bar"
+                        } else {
+                            ""
+                        }
+                    );
+                }
+            } else {
+                let head: Vec<String> = grid
+                    .beats
+                    .iter()
+                    .take(8)
+                    .map(|b| format!("{b:.2}s"))
+                    .collect();
+                println!("first few  : {}", head.join(" "));
+                println!("hint       : --all prints every beat time");
+            }
+        }
+
+        Commands::Cutlist {
+            bgm,
+            voiceover,
+            duration,
+            beats_per_cut,
+            avg_shot,
+            snap,
+            min_shot,
+            json,
+        } => {
+            let plan = build_plan(
+                bgm.as_deref(),
+                voiceover.as_deref(),
+                duration,
+                beats_per_cut,
+                avg_shot,
+                snap,
+                min_shot,
+            )?;
+            if json {
+                println!("{}", plan_to_json(&plan));
+            } else {
+                print_plan_table(&plan);
+            }
         }
 
         Commands::Presets { out } => {
@@ -477,4 +627,152 @@ async fn main() -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+// ───────────────────────── beat-sync / cut plan helpers ─────────────────────
+
+/// Analyse the supplied audio and build an edit plan.
+#[allow(clippy::too_many_arguments)]
+fn build_plan(
+    bgm: Option<&str>,
+    voiceover: Option<&str>,
+    duration: Option<f64>,
+    beats_per_cut: Option<u32>,
+    avg_shot: Option<f64>,
+    snap: f64,
+    min_shot: f64,
+) -> anyhow::Result<vidcraft_beat::EditPlan> {
+    if bgm.is_none() && voiceover.is_none() {
+        anyhow::bail!("nothing to plan: pass --bgm and/or --voiceover");
+    }
+
+    let grid = match bgm {
+        Some(path) => {
+            let g = vidcraft_beat::beats(path)?;
+            if !g.is_usable() {
+                eprintln!(
+                    "warning: {} — tempo unclear ({:.1} BPM, confidence {:.2})",
+                    path, g.bpm, g.confidence
+                );
+                None
+            } else {
+                Some(g)
+            }
+        }
+        None => None,
+    };
+
+    let speech = match voiceover {
+        Some(path) => {
+            let s = vidcraft_beat::speech(path)?;
+            if !s.is_usable() {
+                eprintln!(
+                    "warning: {} — no speech detected (speech ratio {:.2})",
+                    path, s.speech_ratio
+                );
+                None
+            } else {
+                Some(s)
+            }
+        }
+        None => None,
+    };
+
+    let total = duration
+        .or_else(|| grid.as_ref().map(|g| g.duration_sec))
+        .or_else(|| speech.as_ref().map(|s| s.duration_sec))
+        .unwrap_or(8.0);
+
+    let opts = vidcraft_beat::PlanOptions {
+        duration_sec: Some(total),
+        beats_per_cut,
+        avg_shot_sec: avg_shot,
+        min_shot_sec: min_shot,
+        max_shot_sec: (avg_shot.unwrap_or(4.0) * 3.0).clamp(2.0, 12.0),
+        snap_tolerance_sec: snap,
+        transcript: Vec::new(),
+    };
+
+    let plan = match (grid.as_ref(), speech.as_ref()) {
+        (Some(g), Some(s)) => vidcraft_beat::plan::plan_hybrid(g, s, &opts),
+        (Some(g), None) => vidcraft_beat::plan::plan_beats(g, &opts),
+        (None, Some(s)) => vidcraft_beat::plan::plan_voice(s, None, &opts),
+        (None, None) => anyhow::bail!(
+            "could not analyse either track well enough to plan cuts \
+             (music tempo unclear and no speech detected)"
+        ),
+    };
+
+    if !plan.is_usable() {
+        anyhow::bail!("planner produced no shots: {:?}", plan.notes);
+    }
+    Ok(plan)
+}
+
+/// `generate --cut-list` convenience wrapper.
+fn print_plan(
+    bgm: &Option<String>,
+    voiceover: &Option<String>,
+    duration: Option<f64>,
+    beats_per_cut: Option<u32>,
+    snap: Option<f64>,
+    _transcript: &[String],
+) -> anyhow::Result<()> {
+    let plan = build_plan(
+        bgm.as_deref(),
+        voiceover.as_deref(),
+        duration,
+        beats_per_cut,
+        None,
+        snap.unwrap_or(0.12),
+        0.6,
+    )?;
+    print_plan_table(&plan);
+    Ok(())
+}
+
+fn print_plan_table(plan: &vidcraft_beat::EditPlan) {
+    println!("source     : {:?}", plan.source);
+    if let Some(bpm) = plan.bpm {
+        println!("bpm        : {:.1}", bpm);
+    }
+    println!("duration   : {:.2}s", plan.duration_sec);
+    println!("shots      : {}", plan.shots.len());
+    println!(
+        "on beat    : {}/{} boundaries",
+        plan.snapped_cuts,
+        plan.shots.len().saturating_sub(1)
+    );
+    for note in &plan.notes {
+        println!("note       : {}", note);
+    }
+    println!();
+    println!("  #    start     end    length   beat  caption");
+    for (span, caption) in plan.shots.iter().zip(plan.captions.iter()) {
+        println!(
+            "  {:<3}  {:7.2}s {:7.2}s  {:5.2}s  {:<5}  {}",
+            span.index,
+            span.start,
+            span.end,
+            span.duration(),
+            if plan.bpm.is_some() { "·" } else { "-" },
+            caption.text
+        );
+    }
+}
+
+fn plan_to_json(plan: &vidcraft_beat::EditPlan) -> serde_json::Value {
+    serde_json::json!({
+        "source": format!("{:?}", plan.source),
+        "bpm": plan.bpm,
+        "duration_sec": plan.duration_sec,
+        "snapped_cuts": plan.snapped_cuts,
+        "notes": plan.notes,
+        "shots": plan.shots.iter().map(|s| serde_json::json!({
+            "index": s.index, "start": s.start, "end": s.end, "duration": s.duration(),
+        })).collect::<Vec<_>>(),
+        "captions": plan.captions.iter().map(|c| serde_json::json!({
+            "start": c.start, "end": c.end, "text": c.text,
+        })).collect::<Vec<_>>(),
+    })
 }

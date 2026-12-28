@@ -53,19 +53,36 @@ impl PipelineOrchestrator {
             style.meta.overall_confidence
         );
 
-        // ── Step 2: Storyboard ─────────────────────────────────
+        // ── Step 2: Storyboard (beat-synced / voice-led, or LLM) ──
         let target_duration = input
             .target_duration_sec
             .unwrap_or_else(|| style.rhythm.avg_shot_duration_sec.max(2.0) * 12.0);
-        let planner = vidcraft_content::StoryboardPlanner::new();
-        let storyboard = planner
-            .plan(
-                &input.creative_text,
-                &style,
-                target_duration,
-                Some(&gateway),
-            )
-            .await?;
+
+        // 音乐卡点 / 配音驱动: build the cut plan first, then turn it into a
+        // storyboard with exact shot lengths. Without a voiceover or a beat
+        // request this is skipped entirely and the LLM planner runs as before.
+        let sync = self.plan_edit(&input, &style, target_duration, &mut messages);
+        let (edit_plan, grid) = sync;
+        let storyboard = match edit_plan.as_ref().filter(|p| p.is_usable()) {
+            Some(plan) => {
+                messages.push(format!("Edit plan: {}", plan.summary()));
+                for note in &plan.notes {
+                    messages.push(format!("  · {}", note));
+                }
+                storyboard_from_plan(plan, &style, &input.creative_text)
+            }
+            None => {
+                let planner = vidcraft_content::StoryboardPlanner::new();
+                planner
+                    .plan(
+                        &input.creative_text,
+                        &style,
+                        target_duration,
+                        Some(&gateway),
+                    )
+                    .await?
+            }
+        };
         tracing::info!(
             "Storyboard: {} shots, {:.1}s",
             storyboard.shots.len(),
@@ -146,7 +163,21 @@ impl PipelineOrchestrator {
         let preset =
             vidcraft_animation::presets::preset_for_blogger_code(&style.blogger_type.primary)
                 .unwrap_or_else(vidcraft_animation::presets::default_preset);
-        let all_cues = build_timeline_cues(&storyboard, preset);
+        let mut all_cues = build_timeline_cues(&storyboard, preset);
+        // Beat-sync also drives the animation: every cue slides onto the nearest
+        // beat so text pops with the music instead of drifting.
+        if style.rhythm.beat_sync.pulse
+            && let Some(grid) = grid.as_ref().filter(|g| g.is_usable())
+        {
+            let moved = snap_cues_to_beats(
+                &mut all_cues,
+                grid,
+                style.rhythm.beat_sync.snap_tolerance_sec,
+            );
+            if moved > 0 {
+                messages.push(format!("{moved} animation cue(s) snapped to the beat grid"));
+            }
+        }
         let timeline = director.build_timeline(&all_cues, &style);
         tracing::info!(
             "Animation timeline: {} elements (preset: {})",
@@ -175,6 +206,19 @@ impl PipelineOrchestrator {
 
         let shot_durations: Vec<f64> = shot_files.iter().map(|(_, _, d)| *d).collect();
         let bgm_path = input.bgm_path.as_deref().map(Path::new);
+        let voice_path = input
+            .voiceover_path
+            .as_deref()
+            .map(Path::new)
+            .filter(|p| p.exists());
+        let audio_bed = match voice_path {
+            Some(v) => vidcraft_composer::AudioBed::voice(v, bgm_path),
+            None => vidcraft_composer::AudioBed::music(bgm_path),
+        };
+        if audio_bed.voiceover.is_some() {
+            messages
+                .push("Voiceover: mixed as the primary track, music ducked under speech".into());
+        }
 
         let mut current_style = style.clone();
         let mut similarity = 0.0f64;
@@ -184,13 +228,13 @@ impl PipelineOrchestrator {
 
         loop {
             let result = composer
-                .compose(
+                .compose_with_audio(
                     &current_style,
                     &material_dir,
                     &shot_durations,
                     &timeline,
                     &export_config,
-                    bgm_path,
+                    audio_bed,
                     out_path,
                 )
                 .await?;
@@ -258,13 +302,13 @@ impl PipelineOrchestrator {
         if review_rounds > 1
             && best_sim > similarity
             && let Ok(_) = composer
-                .compose(
+                .compose_with_audio(
                     &best_style,
                     &material_dir,
                     &shot_durations,
                     &timeline,
                     &export_config,
-                    bgm_path,
+                    audio_bed,
                     out_path,
                 )
                 .await
@@ -282,7 +326,140 @@ impl PipelineOrchestrator {
             similarity_score: similarity,
             review_rounds,
             messages,
+            edit_plan: edit_plan.as_ref().map(|p| {
+                serde_json::json!({
+                    "source": format!("{:?}", p.source),
+                    "duration_sec": p.duration_sec,
+                    "bpm": p.bpm,
+                    "snapped_cuts": p.snapped_cuts,
+                    "shots": p.shots.iter().map(|s| serde_json::json!({
+                        "index": s.index,
+                        "start": s.start,
+                        "end": s.end,
+                        "duration": s.duration(),
+                    })).collect::<Vec<_>>(),
+                    "captions": p.captions.iter().map(|c| serde_json::json!({
+                        "start": c.start, "end": c.end, "text": c.text,
+                    })).collect::<Vec<_>>(),
+                    "notes": p.notes,
+                })
+            }),
         })
+    }
+
+    /// Build the beat-sync / voiceover edit plan for this run.
+    ///
+    /// Returns the plan (when one is usable) and the beat grid (used later to
+    /// snap animation cues). Everything here is offline analysis.
+    fn plan_edit(
+        &self,
+        input: &PipelineInput,
+        style: &StyleProfile,
+        target_duration: f64,
+        messages: &mut Vec<String>,
+    ) -> (
+        Option<vidcraft_beat::EditPlan>,
+        Option<vidcraft_beat::BeatGrid>,
+    ) {
+        let voice = input
+            .voiceover_path
+            .as_deref()
+            .map(Path::new)
+            .filter(|p| p.exists());
+        let music = input
+            .bgm_path
+            .as_deref()
+            .map(Path::new)
+            .filter(|p| p.exists());
+        let beat_requested = input.beat_sync || style.rhythm.beat_sync.enabled;
+
+        if voice.is_none() && !beat_requested {
+            return (None, None);
+        }
+
+        // ── beat grid from the music ──
+        let grid = match music {
+            Some(m) => match vidcraft_beat::beats(m) {
+                Ok(g) if g.is_usable() => {
+                    messages.push(format!(
+                        "Beat grid: {:.1} BPM, confidence {:.2}, {} beats",
+                        g.bpm,
+                        g.confidence,
+                        g.beats.len()
+                    ));
+                    Some(g)
+                }
+                Ok(g) => {
+                    messages.push(format!(
+                        "Beat detection weak ({:.1} BPM, confidence {:.2}) — falling back",
+                        g.bpm, g.confidence
+                    ));
+                    None
+                }
+                Err(e) => {
+                    messages.push(format!("Beat detection failed: {e}"));
+                    None
+                }
+            },
+            None if beat_requested => {
+                messages.push("Beat sync requested but no music track was supplied".into());
+                None
+            }
+            None => None,
+        };
+
+        // ── speech spans from the creator's voiceover ──
+        let speech = match voice {
+            Some(v) => match vidcraft_beat::speech(v) {
+                Ok(t) if t.is_usable() => {
+                    messages.push(format!(
+                        "Voiceover: {:.1}s of speech in {} phrase(s), longest pause {:.2}s",
+                        t.speech_sec,
+                        t.spans.len(),
+                        t.longest_gap_sec
+                    ));
+                    Some(t)
+                }
+                Ok(t) => {
+                    messages.push(format!(
+                        "Voiceover analysed but no speech found ({:.2}s speech ratio) — check the recording level",
+                        t.speech_ratio
+                    ));
+                    None
+                }
+                Err(e) => {
+                    messages.push(format!("Voiceover analysis failed: {e}"));
+                    None
+                }
+            },
+            None => None,
+        };
+
+        let duration = input
+            .target_duration_sec
+            .or_else(|| grid.as_ref().map(|g| g.duration_sec))
+            .or_else(|| speech.as_ref().map(|s| s.duration_sec))
+            .unwrap_or(target_duration);
+
+        let opts = vidcraft_beat::PlanOptions {
+            duration_sec: Some(duration),
+            beats_per_cut: input.beats_per_cut.or(style.rhythm.beat_sync.beats_per_cut),
+            avg_shot_sec: Some(style.rhythm.avg_shot_duration_sec),
+            min_shot_sec: style.rhythm.beat_sync.min_shot_sec.max(0.3),
+            max_shot_sec: (style.rhythm.avg_shot_duration_sec * 3.0).clamp(2.0, 12.0),
+            snap_tolerance_sec: input
+                .snap_tolerance_sec
+                .unwrap_or(style.rhythm.beat_sync.snap_tolerance_sec),
+            transcript: input.transcript.clone(),
+        };
+
+        let plan = match (grid.as_ref(), speech.as_ref()) {
+            (Some(g), Some(s)) => vidcraft_beat::plan::plan_hybrid(g, s, &opts),
+            (Some(g), None) => vidcraft_beat::plan::plan_beats(g, &opts),
+            (None, Some(s)) => vidcraft_beat::plan::plan_voice(s, None, &opts),
+            (None, None) => return (None, grid),
+        };
+        (Some(plan), grid)
     }
 
     /// Resolve style from .style file / reference video / blogger type / default.
@@ -454,6 +631,64 @@ pub enum PipelineError {
 
     #[error("I/O error: {0}")]
     Io(String),
+}
+
+/// Turn an edit plan into a storyboard with exact shot lengths.
+fn storyboard_from_plan(
+    plan: &vidcraft_beat::EditPlan,
+    style: &StyleProfile,
+    creative_text: &str,
+) -> vidcraft_content::Storyboard {
+    let text = creative_text.trim();
+    let shots = plan
+        .shots
+        .iter()
+        .enumerate()
+        .map(|(i, span)| vidcraft_content::Shot {
+            shot_id: (i + 1) as u32,
+            duration_sec: span.duration(),
+            shot_type: "medium".into(),
+            visual_description: if text.is_empty() {
+                format!("shot {}", i + 1)
+            } else {
+                text.to_string()
+            },
+            transition_from_previous: if i == 0 {
+                "none".into()
+            } else {
+                style.transitions.dominant.clone()
+            },
+            animation_cues: Vec::new(),
+            subtitle_text: plan
+                .captions
+                .get(i)
+                .map(|c| c.text.clone())
+                .unwrap_or_default(),
+        })
+        .collect();
+    vidcraft_content::Storyboard {
+        total_duration_sec: plan.duration_sec,
+        shots,
+    }
+}
+
+/// Slide animation cue times onto the nearest beat.
+fn snap_cues_to_beats(
+    cues: &mut [vidcraft_core::AnimationCue],
+    grid: &vidcraft_beat::BeatGrid,
+    tolerance_sec: f64,
+) -> usize {
+    let tol = tolerance_sec.max(0.02);
+    let mut moved = 0usize;
+    for cue in cues.iter_mut() {
+        if let Some(beat) = grid.snap(cue.time_sec, tol)
+            && (beat - cue.time_sec).abs() > 1e-6
+        {
+            cue.time_sec = beat;
+            moved += 1;
+        }
+    }
+    moved
 }
 
 #[cfg(test)]

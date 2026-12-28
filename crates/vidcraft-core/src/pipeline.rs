@@ -41,6 +41,16 @@ pub struct PipelineInput {
     pub output_path: String,
     /// Target export platform (douyin, bilibili, xiaohongshu, wechat, youtube, instagram).
     pub platform: Option<String>,
+    /// Optional voiceover recording by the creator (replaces the synthetic audio bed).
+    pub voiceover_path: Option<String>,
+    /// Cut on the beat grid of `bgm_path` (音乐卡点).
+    pub beat_sync: bool,
+    /// Cut every N beats; `None` derives it from the style's average shot length.
+    pub beats_per_cut: Option<u32>,
+    /// How far a voiceover phrase boundary may move to land on a beat (seconds).
+    pub snap_tolerance_sec: Option<f64>,
+    /// One caption line per spoken phrase, in order (creator's script).
+    pub transcript: Vec<String>,
 }
 
 impl Default for PipelineInput {
@@ -55,6 +65,11 @@ impl Default for PipelineInput {
             target_duration_sec: None,
             output_path: "output.mp4".into(),
             platform: None,
+            voiceover_path: None,
+            beat_sync: false,
+            beats_per_cut: None,
+            snap_tolerance_sec: None,
+            transcript: Vec::new(),
         }
     }
 }
@@ -72,6 +87,8 @@ pub struct PipelineOutput {
     pub review_rounds: u32,
     /// Warnings or info messages.
     pub messages: Vec<String>,
+    /// Beat-sync / voiceover plan that drove the cut positions, when one was used.
+    pub edit_plan: Option<serde_json::Value>,
 }
 
 /// Decide the pipeline mode from config + input.

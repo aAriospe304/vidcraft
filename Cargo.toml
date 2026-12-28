@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/vidcraft-core",
     "crates/vidcraft-style",
+    "crates/vidcraft-beat",
     "crates/vidcraft-content",
     "crates/vidcraft-animation",
     "crates/vidcraft-composer",
@@ -58,6 +59,7 @@ base64 = "0.22"
 
 # Internal crates
 vidcraft-core = { path = "crates/vidcraft-core" }
+vidcraft-beat = { path = "crates/vidcraft-beat" }
 vidcraft-style = { path = "crates/vidcraft-style" }
 vidcraft-content = { path = "crates/vidcraft-content" }
 vidcraft-animation = { path = "crates/vidcraft-animation" }

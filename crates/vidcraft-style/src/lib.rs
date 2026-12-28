@@ -132,6 +132,7 @@ impl StyleAnalyzer {
                         intro_duration_sec: 0.0,
                         outro_duration_sec: 0.0,
                         confidence: 0.85,
+                        beat_sync: vidcraft_core::style::BeatSyncProfile::default(),
                     };
 
                     // Populate transition distribution

@@ -2998,6 +2998,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "vidcraft-beat"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "vidcraft-cli"
 version = "0.1.0"
 dependencies = [
@@ -3009,6 +3016,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vidcraft-ai-gateway",
+ "vidcraft-beat",
  "vidcraft-composer",
  "vidcraft-core",
  "vidcraft-market",
@@ -3081,6 +3089,7 @@ dependencies = [
  "tracing",
  "vidcraft-ai-gateway",
  "vidcraft-animation",
+ "vidcraft-beat",
  "vidcraft-composer",
  "vidcraft-content",
  "vidcraft-core",

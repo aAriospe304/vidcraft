@@ -272,6 +272,16 @@ struct GenerateReq {
     duration: Option<f64>,
     #[serde(default)]
     bgm: Option<String>,
+    #[serde(default)]
+    voiceover: Option<String>,
+    #[serde(default)]
+    beat_sync: bool,
+    #[serde(default)]
+    beats_per_cut: Option<u32>,
+    #[serde(default)]
+    snap: Option<f64>,
+    #[serde(default)]
+    transcript: Vec<String>,
 }
 
 fn default_out_video() -> String {
@@ -301,6 +311,11 @@ async fn handle_generate(config: &VidCraftConfig, body: &str) -> (u16, String) {
         target_duration_sec: req.duration,
         output_path: req.output,
         platform: req.platform,
+        voiceover_path: req.voiceover,
+        beat_sync: req.beat_sync,
+        beats_per_cut: req.beats_per_cut,
+        snap_tolerance_sec: req.snap,
+        transcript: req.transcript,
     };
 
     match orchestrator.run(input).await {
@@ -311,6 +326,7 @@ async fn handle_generate(config: &VidCraftConfig, body: &str) -> (u16, String) {
                 "similarity": out.similarity_score,
                 "review_rounds": out.review_rounds,
                 "messages": out.messages,
+                "edit_plan": out.edit_plan,
             }));
             (s, j)
         }

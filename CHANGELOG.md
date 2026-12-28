@@ -10,6 +10,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · SemVer.
 First public release.
 
 ### Added
+- **Beat sync + voiceover editing (卡点)** — new `vidcraft-beat` crate: offline tempo/beat-grid
+  detection, voice-activity phrase detection, and a tunable edit planner (`Beats` / `Voice` /
+  `Hybrid`). Cuts land on beats, captions follow spoken phrases, animation cues snap to the grid,
+  and the music is side-chain ducked under the creator's voiceover.
+  CLI: `vidcraft beats`, `vidcraft cutlist`, `generate --bgm --voiceover --beats-per-cut --snap --line --cut-list`.
+  Style: optional `rhythm.beat_sync` block. Web UI + `POST /api/generate` accept the same fields and
+  return the plan. Docs: `docs/beat-sync.md`.
 - `.style` style profile (12 dimensions, 5–50 KB JSON) with schema docs.
 - Style extraction: cut detection (HSV histogram), color analysis (k-means + temperature),
   composition, audio (BPM autocorrelation, voiceover/BGM heuristics), optional LLM fusion.

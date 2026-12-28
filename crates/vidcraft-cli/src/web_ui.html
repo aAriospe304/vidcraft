@@ -105,6 +105,21 @@
         <input id="g-duration" placeholder="10" />
       </div>
     </div>
+    <div class="row">
+      <div>
+        <label data-i18n="bgm_file">背景音乐（卡点用，可选）</label>
+        <input id="g-bgm" placeholder="D:/music/bgm.mp3" />
+        <label data-i18n="voiceover_file">你的配音录音（可选）</label>
+        <input id="g-voiceover" placeholder="D:/voice/take1.wav" />
+      </div>
+      <div>
+        <label><input type="checkbox" id="g-beatsync" /> <span data-i18n="beat_sync">音乐卡点（画面跟着鼓点切）</span></label>
+        <label data-i18n="beats_per_cut">每几拍切一次（留空自动）</label>
+        <input id="g-bpc" placeholder="4" />
+        <label data-i18n="captions">字幕（每行一句，可选）</label>
+        <textarea id="g-captions" placeholder="先热锅&#10;再下油"></textarea>
+      </div>
+    </div>
     <button class="primary" id="g-btn" onclick="doGenerate()" data-i18n="gen_btn">生成视频</button>
     <pre class="log" id="g-log"></pre>
   </div>
@@ -121,6 +136,9 @@ const I18N = {
     gen_title: "② 生成视频 · 一句话创意 + 风格",
     creative: "创意文案（一句话）", style_file: "风格文件 .style", platform: "目标平台",
     materials: "素材文件（每行一个，可选）", output_video: "输出视频路径", duration: "时长（秒，可选）",
+    bgm_file: "背景音乐（卡点用，可选）", voiceover_file: "你的配音录音（可选）",
+    beat_sync: "音乐卡点（画面跟着鼓点切）", beats_per_cut: "每几拍切一次（留空自动）",
+    captions: "字幕（每行一句，可选）", cut_plan: "剪辑计划",
     gen_btn: "生成视频",
     footer: "开源视频风格提取与自动生成引擎"
   },
@@ -132,6 +150,9 @@ const I18N = {
     gen_title: "② Generate video — one-sentence idea + style",
     creative: "Creative text (one sentence)", style_file: "Style file .style", platform: "Target platform",
     materials: "Material files (one per line, optional)", output_video: "Output video path", duration: "Duration seconds (optional)",
+    bgm_file: "Background music (beat source, optional)", voiceover_file: "Your voiceover recording (optional)",
+    beat_sync: "Cut on the beat (卡点)", beats_per_cut: "Beats per cut (blank = auto)",
+    captions: "Captions, one line per phrase (optional)", cut_plan: "Cut plan",
     gen_btn: "Generate video",
     footer: "Open-source video style extraction & generation engine"
   }
@@ -187,13 +208,23 @@ async function doGenerate() {
       output: document.getElementById('g-output').value.trim(),
       platform: document.getElementById('g-platform').value,
       materials: mats,
-      duration: durVal ? parseFloat(durVal) : null
+      duration: durVal ? parseFloat(durVal) : null,
+      bgm: document.getElementById('g-bgm').value.trim() || null,
+      voiceover: document.getElementById('g-voiceover').value.trim() || null,
+      beat_sync: document.getElementById('g-beatsync').checked,
+      beats_per_cut: (() => {
+        const v = document.getElementById('g-bpc').value.trim();
+        return v ? parseInt(v, 10) : null;
+      })(),
+      transcript: document.getElementById('g-captions').value.split('\n').map(s => s.trim()).filter(Boolean)
     };
     const r = await fetch('/api/generate', { method: 'POST', headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(body) });
     const d = await r.json();
     log.textContent = d.ok
-      ? `✓ video: ${d.video_path}\nsimilarity: ${(d.similarity * 100).toFixed(1)}%\nrounds: ${d.review_rounds}\n${(d.messages || []).join('\n')}`
+      ? `✓ video: ${d.video_path}\nsimilarity: ${(d.similarity * 100).toFixed(1)}%\nrounds: ${d.review_rounds}\n`
+        + (d.edit_plan ? `plan: ${d.edit_plan.source} · ${(d.edit_plan.shots || []).length} shots · ${(d.edit_plan.snapped_cuts || 0)} on beat\n` : '')
+        + `${(d.messages || []).join('\n')}`
       : `✗ error: ${d.error}`;
   } catch (e) { log.textContent = '✗ ' + e; }
   btn.disabled = false;

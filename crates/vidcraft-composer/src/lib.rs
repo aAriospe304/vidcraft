@@ -12,6 +12,49 @@
 use std::path::{Path, PathBuf};
 use vidcraft_core::style::StyleProfile;
 
+/// Audio streams the composer can mix into the final render.
+///
+/// * `bgm` — background music (looped to the video length, level from
+///   `style.audio.bgm.volume_db`)
+/// * `voiceover` — the creator's own recording; when present it becomes the
+///   primary track and the music is side-chain ducked under it
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AudioBed<'a> {
+    /// Background music.
+    pub bgm: Option<&'a Path>,
+    /// Creator voiceover.
+    pub voiceover: Option<&'a Path>,
+    /// How much the music ducks under speech, in dB (default 9).
+    pub duck_db: f64,
+}
+
+impl<'a> AudioBed<'a> {
+    /// Music only.
+    pub fn music(bgm: Option<&'a Path>) -> Self {
+        Self {
+            bgm,
+            ..Default::default()
+        }
+    }
+
+    /// Voiceover, optionally over music.
+    pub fn voice(voiceover: &'a Path, bgm: Option<&'a Path>) -> Self {
+        Self {
+            bgm,
+            voiceover: Some(voiceover),
+            duck_db: 9.0,
+        }
+    }
+
+    fn has_voice(&self) -> bool {
+        self.voiceover.is_some_and(|p| p.exists())
+    }
+
+    fn has_music(&self) -> bool {
+        self.bgm.is_some_and(|p| p.exists())
+    }
+}
+
 /// The post-production composer.
 pub struct Composer {
     temp_dir: PathBuf,
@@ -144,6 +187,30 @@ impl Composer {
         bgm_path: Option<&Path>,
         output_path: &Path,
     ) -> Result<ComposeResult, ComposerError> {
+        self.compose_with_audio(
+            style,
+            material_dir,
+            shot_durations,
+            animation_timeline,
+            export_config,
+            AudioBed::music(bgm_path),
+            output_path,
+        )
+        .await
+    }
+
+    /// Compose with an explicit audio bed (music and/or creator voiceover).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn compose_with_audio(
+        &self,
+        style: &StyleProfile,
+        material_dir: &Path,
+        shot_durations: &[f64],
+        animation_timeline: &vidcraft_animation::AnimationTimeline,
+        export_config: &ExportConfig,
+        audio: AudioBed<'_>,
+        output_path: &Path,
+    ) -> Result<ComposeResult, ComposerError> {
         std::fs::create_dir_all(&self.temp_dir).map_err(|e| ComposerError::Io(e.to_string()))?;
 
         tracing::info!(
@@ -244,9 +311,9 @@ impl Composer {
             export_config,
         )?;
 
-        // ── Step 4: re-encode to platform spec (+ optional BGM) ──
+        // ── Step 4: re-encode to platform spec (+ music / voiceover bed) ──
         let final_path = self.temp_dir.join("final.mp4");
-        reencode_to_platform(&overlay_path, &final_path, export_config, bgm_path, style)?;
+        reencode_to_platform(&overlay_path, &final_path, export_config, &audio, style)?;
 
         // Copy final output
         if let Some(parent) = output_path.parent()
@@ -677,13 +744,19 @@ fn concat_with_xfade(
     run_ffmpeg(&arg_refs)
 }
 
-/// Re-encode video to target platform specification, optionally mixing BGM
-/// (with the volume from style.audio.bgm.volume_db).
+/// Re-encode video to target platform specification and mix the audio bed.
+///
+/// Three cases:
+/// * voiceover only  → voiceover is the audio track, padded with silence to the
+///   video length (`apad`), so the picture is never cut short.
+/// * music only      → music is looped and mixed under the (silent) clip audio.
+/// * both            → music is ducked under the voice with
+///   `sidechaincompress`, then mixed, then limited to avoid clipping.
 fn reencode_to_platform(
     input: &Path,
     output: &Path,
     config: &ExportConfig,
-    bgm_path: Option<&Path>,
+    audio: &AudioBed<'_>,
     style: &StyleProfile,
 ) -> Result<(), ComposerError> {
     let codec = match config.codec.as_str() {
@@ -697,20 +770,33 @@ fn reencode_to_platform(
     );
     let bitrate = format!("{}M", config.bitrate_mbps);
 
+    let has_voice = audio.has_voice();
+    let has_music = audio.has_music();
+
     let mut args: Vec<String> = vec![
         "-y".into(),
         "-i".into(),
         input.to_string_lossy().to_string(),
     ];
 
-    let bgm_present = bgm_path.is_some_and(|p| p.exists());
-    if bgm_present {
-        let bgm = bgm_path.unwrap();
+    // input 1 = voiceover, input 2 = music (looped)
+    if has_voice {
+        args.push("-i".into());
+        args.push(audio.voiceover.unwrap().to_string_lossy().to_string());
+    }
+    if has_music {
         args.push("-stream_loop".into());
         args.push("-1".into());
         args.push("-i".into());
-        args.push(bgm.to_string_lossy().to_string());
+        args.push(audio.bgm.unwrap().to_string_lossy().to_string());
     }
+
+    let music_idx = if has_voice { 2 } else { 1 };
+    let bgm_db = style.audio.bgm.volume_db.unwrap_or(-18.0);
+    let bgm_gain = (10f64).powf(bgm_db / 20.0);
+    // FFmpeg caps sidechaincompress ratio at 20; map the duck depth in dB onto
+    // that range (9 dB of ducking ≈ 15:1, which reads as "music steps back").
+    let duck_ratio = (2.0 + audio.duck_db.max(0.0) * 1.5).clamp(1.0, 20.0);
 
     args.extend([
         "-vf".into(),
@@ -723,23 +809,53 @@ fn reencode_to_platform(
         "yuv420p".into(),
     ]);
 
-    if bgm_present {
-        let vol_db = style.audio.bgm.volume_db.unwrap_or(-18.0);
-        let vol = (10f64).powf(vol_db / 20.0);
+    if has_voice && has_music {
+        let filter = format!(
+            "[{m}:a]volume={g:.4}[bed];             [bed][1:a]sidechaincompress=threshold=0.03:ratio={r:.1}:attack=15:release=320:makeup=1[ducked];             [ducked][1:a]amix=inputs=2:duration=longest:normalize=0[mixed];             [mixed]alimiter=limit=0.95[aout]",
+            m = music_idx,
+            g = bgm_gain,
+            r = duck_ratio
+        );
         args.extend([
             "-filter_complex".into(),
-            format!("[1:a]volume={:.4}[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=0[aout]", vol),
-            "-map".into(), "0:v".into(),
-            "-map".into(), "[aout]".into(),
-            "-c:a".into(), "aac".into(),
-            "-b:a".into(), "128k".into(),
-            "-shortest".into(),
+            filter,
+            "-map".into(),
+            "0:v".into(),
+            "-map".into(),
+            "[aout]".into(),
         ]);
-    } else {
-        args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "128k".into()]);
+    } else if has_voice {
+        args.extend([
+            "-filter_complex".into(),
+            "[1:a]apad[aout]".into(),
+            "-map".into(),
+            "0:v".into(),
+            "-map".into(),
+            "[aout]".into(),
+        ]);
+    } else if has_music {
+        args.extend([
+            "-filter_complex".into(),
+            format!(
+                "[{m}:a]volume={g:.4}[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=0[aout]",
+                m = music_idx,
+                g = bgm_gain
+            ),
+            "-map".into(),
+            "0:v".into(),
+            "-map".into(),
+            "[aout]".into(),
+        ]);
     }
 
-    args.push(output.to_string_lossy().to_string());
+    args.extend([
+        "-c:a".into(),
+        "aac".into(),
+        "-b:a".into(),
+        "128k".into(),
+        "-shortest".into(),
+        output.to_string_lossy().to_string(),
+    ]);
 
     let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
     run_ffmpeg(&arg_refs)

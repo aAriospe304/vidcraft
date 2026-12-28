@@ -37,6 +37,11 @@ template structure, blogger type, mood, branding, platform). Then give it one se
 and it plans a storyboard, curates materials, builds an animation timeline, grades,
 composites and exports a new video in the same style.
 
+- 🥁 **Beat sync + your own voiceover** (卡点) — feed footage, your recorded voiceover and a music
+  track: VidCraft detects the tempo/beat grid, cuts the picture **on the beat**, snaps caption
+  windows to your spoken phrases, ducks the music under the voice and pulses animations on
+  downbeats. Tune it with `--beats-per-cut` / `--snap` / `--duration`, or preview the cut plan
+  with `vidcraft cutlist` before rendering. See [`docs/beat-sync.md`](docs/beat-sync.md).
 - 🎬 **Style extraction** — FFmpeg + Rust CV/DSP analysis (cuts, color, composition, BPM, voiceover/BGM). Optional LLM enrichment for mood & blogger type.
 - ✍️ **One-sentence generation** — LLM storyboard planning with an offline template fallback, so it still runs without any API key.
 - 🧬 **64 blogger types** — 9 categories (daily vlog → news flash), each with a default style preset and an animation pack. All 64 presets ship in [`styles/`](styles).

@@ -25,6 +25,7 @@ vidcraft-market.workspace = true
 vidcraft-plugins.workspace = true
 vidcraft-ai-gateway.workspace = true
 vidcraft-pipeline.workspace = true
+vidcraft-beat.workspace = true
 clap.workspace = true
 tokio.workspace = true
 tracing.workspace = true
