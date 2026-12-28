@@ -14,7 +14,7 @@ cargo test --workspace
 cargo run -p vidcraft-cli -- --help
 ```
 
-Requirements: Rust 1.80+, FFmpeg 6+ with `ffmpeg` / `ffprobe` on `PATH`.
+Requirements: Rust 1.85+, FFmpeg 6+ with `ffmpeg` / `ffprobe` on `PATH`.
 
 ## Where things live
 

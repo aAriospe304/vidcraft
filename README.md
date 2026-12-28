@@ -15,7 +15,7 @@
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
   <a href="https://github.com/aAriospe304/vidcraft/releases"><img alt="Release" src="https://img.shields.io/github/v/release/aAriospe304/vidcraft?color=6c4cff"></a>
   <a href="https://github.com/aAriospe304/vidcraft/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/aAriospe304/vidcraft?style=social"></a>
-  <img alt="Rust" src="https://img.shields.io/badge/rust-1.80%2B-orange">
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.85%2B-orange">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey">
 </p>
 
@@ -44,7 +44,7 @@ composites and exports a new video in the same style.
 
 ## Quick start
 
-**Requirements:** Rust 1.80+, FFmpeg 6+ (`ffmpeg`/`ffprobe` on `PATH`).
+**Requirements:** Rust 1.85+, FFmpeg 6+ (`ffmpeg`/`ffprobe` on `PATH`).
 
 ```bash
 git clone https://github.com/aAriospe304/vidcraft.git

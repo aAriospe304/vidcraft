@@ -2,6 +2,7 @@
 name = "vidcraft-template"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Template engine: structure detection, keyword-to-animation mapping, batch filling"
 

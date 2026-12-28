@@ -2,6 +2,7 @@
 name = "vidcraft-market"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Style marketplace: .style upload/download/rate/remix, P2P distribution"
 

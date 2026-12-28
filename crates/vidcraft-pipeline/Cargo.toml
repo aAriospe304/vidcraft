@@ -2,6 +2,7 @@
 name = "vidcraft-pipeline"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Full pipeline orchestration: style → storyboard → materials → animation → compose → review"
 

@@ -2,6 +2,7 @@
 name = "vidcraft-style"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Style extraction engine: 12-dimension style analysis from reference videos"
 

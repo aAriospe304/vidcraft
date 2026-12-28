@@ -2,6 +2,7 @@
 name = "vidcraft-composer"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Post-production: color grading, transitions, audio mixing, multi-platform export"
 

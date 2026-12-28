@@ -2,6 +2,7 @@
 name = "vidcraft-ai-gateway"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Unified AI API gateway for LLM, image, video, and TTS providers"
 
