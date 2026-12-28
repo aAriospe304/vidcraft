@@ -13,19 +13,10 @@ concurrency:
 jobs:
   test:
     name: test (${{ matrix.os }})
-    # macOS runners are intermittently unavailable on this account; that slot is
-    # optional so a cancelled macOS runner doesn't turn the whole workflow red.
-    continue-on-error: ${{ matrix.optional }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            optional: false
-          - os: windows-latest
-            optional: false
-          - os: macos-latest
-            optional: true
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -34,9 +25,6 @@ jobs:
       - name: Install FFmpeg (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Install FFmpeg (macOS)
-        if: runner.os == 'macOS'
-        run: brew install ffmpeg
       - name: Build
         run: cargo build --workspace --all-targets
       - name: Test

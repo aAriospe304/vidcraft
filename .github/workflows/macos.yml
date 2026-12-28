@@ -1,0 +1,24 @@
+name: macOS
+
+# macOS runners are scarce on public repos and a queued macOS job used to hold
+# the whole CI run open until it was cancelled. macOS is therefore tested on a
+# weekly schedule and on demand instead of on every push.
+on:
+  schedule:
+    - cron: '0 3 * * 1'   # Mondays 03:00 UTC
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: test (macos-latest)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install FFmpeg
+        run: brew install ffmpeg
+      - name: Build
+        run: cargo build --workspace --all-targets
+      - name: Test
+        run: cargo test --workspace

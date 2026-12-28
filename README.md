@@ -26,7 +26,8 @@
 <p align="center">
   <sub>Real run: reference clip → extracted <code>.style</code> (6.8 s, offline) → your flat/cool footage out of the tool,
   regraded and captioned in the reference's style (<b>98.4%</b> style similarity, 1 review round).
-  <a href="tests/fixtures/demo/README.md">how this demo was generated</a></sub>
+  <a href="tests/fixtures/demo/README.md">how this demo was generated</a> ·
+  <a href="https://github.com/aAriospe304/vidcraft/releases/download/v0.1.0/demo-vidcraft-1080x1920.mp4">12 s demo video (mp4)</a></sub>
 </p>
 
 **VidCraft** is an open-source, offline-first video style engine written in Rust.

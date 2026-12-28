@@ -34,3 +34,17 @@ First public release.
 
 ### Security
 - Plugins cannot access the filesystem or network (no imports provided).
+
+### Demo
+- `docs/demo.gif` in the README is a real run: reference clip → `.style` → generated clip.
+  Reproduction steps and the exact prompts live in `tests/fixtures/demo/README.md`.
+
+### CI / release notes
+- `vidcraft-windows-x64.zip` and `vidcraft-linux-x64.tar.gz` are attached to the release,
+  together with the demo video and the `demo.style` used in the README.
+- macOS binaries are **not** published for this release: the arm64 `macos-14` build failed
+  and the runner pool on this account is unreliable. `cargo build` is expected to work on
+  macOS — if it does not, please open an issue.
+- CI covers `ubuntu-latest` + `windows-latest` on every push; macOS moved to a separate
+  weekly workflow (`.github/workflows/macos.yml`) so a scarce macOS runner can no longer
+  hold the main CI run open.
