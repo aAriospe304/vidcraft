@@ -6,8 +6,8 @@
 
 pub mod presets;
 
-use vidcraft_core::style::StyleProfile;
 use vidcraft_core::AnimationCue;
+use vidcraft_core::style::StyleProfile;
 
 /// The animation director.
 pub struct AnimationDirector;
@@ -110,9 +110,13 @@ fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, t: f64) -> f64 {
     let mut guess = t;
     for _ in 0..8 {
         let x = sample_curve_x(x1, x2, guess) - t;
-        if x.abs() < 1e-7 { break; }
+        if x.abs() < 1e-7 {
+            break;
+        }
         let dx = sample_curve_derivative_x(x1, x2, guess);
-        if dx.abs() < 1e-7 { break; }
+        if dx.abs() < 1e-7 {
+            break;
+        }
         guess -= x / dx;
     }
     sample_curve_y(y1, y2, guess)
@@ -158,7 +162,9 @@ fn bounce(t: f64) -> f64 {
 
 /// Elastic easing.
 fn elastic(t: f64) -> f64 {
-    if t == 0.0 || t == 1.0 { return t; }
+    if t == 0.0 || t == 1.0 {
+        return t;
+    }
     let c4 = (2.0 * std::f64::consts::PI) / 3.0;
     -2.0f64.powf(10.0 * t - 10.0) * ((t * 10.0 - 10.75) * c4).sin()
 }
@@ -175,11 +181,7 @@ impl AnimationDirector {
     }
 
     /// Build an animation timeline from storyboard animation cues and style constraints.
-    pub fn build_timeline(
-        &self,
-        cues: &[AnimationCue],
-        style: &StyleProfile,
-    ) -> AnimationTimeline {
+    pub fn build_timeline(&self, cues: &[AnimationCue], style: &StyleProfile) -> AnimationTimeline {
         let mut elements = Vec::new();
         let total_duration = cues.last().map(|c| c.time_sec + 3.0).unwrap_or(10.0);
 
@@ -192,7 +194,10 @@ impl AnimationDirector {
             };
 
             let font_size = style.typography.font_size_pct_range.1 * 720.0 / 100.0; // Based on 720p height
-            let color = style.typography.color_palette.first()
+            let color = style
+                .typography
+                .color_palette
+                .first()
                 .cloned()
                 .unwrap_or_else(|| "#FFFFFF".into());
 
@@ -217,16 +222,36 @@ impl AnimationDirector {
                         easing: entrance_type,
                         start_sec: cue.time_sec,
                         duration_sec: 0.5,
-                        from_state: ElementState { opacity: 0.0, scale: 0.8, x: 0.5, y: 0.2 },
-                        to_state: ElementState { opacity: 1.0, scale: 1.0, x: 0.5, y: 0.15 },
+                        from_state: ElementState {
+                            opacity: 0.0,
+                            scale: 0.8,
+                            x: 0.5,
+                            y: 0.2,
+                        },
+                        to_state: ElementState {
+                            opacity: 1.0,
+                            scale: 1.0,
+                            x: 0.5,
+                            y: 0.15,
+                        },
                     },
                     hold_duration_sec: 2.0,
                     exit: Keyframe {
                         easing: exit_type,
                         start_sec: cue.time_sec + 2.5,
                         duration_sec: 0.3,
-                        from_state: ElementState { opacity: 1.0, scale: 1.0, x: 0.5, y: 0.15 },
-                        to_state: ElementState { opacity: 0.0, scale: 0.9, x: 0.5, y: 0.15 },
+                        from_state: ElementState {
+                            opacity: 1.0,
+                            scale: 1.0,
+                            x: 0.5,
+                            y: 0.15,
+                        },
+                        to_state: ElementState {
+                            opacity: 0.0,
+                            scale: 0.9,
+                            x: 0.5,
+                            y: 0.15,
+                        },
                     },
                 },
             };
@@ -238,6 +263,12 @@ impl AnimationDirector {
             elements,
             total_duration_sec: total_duration,
         }
+    }
+}
+
+impl Default for AnimationDirector {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -253,13 +284,21 @@ mod tests {
     #[test]
     fn test_ease_out() {
         let val = EasingFunction::EaseOut.evaluate(0.5);
-        assert!(val > 0.5, "Ease out should be > 0.5 at midpoint, got {}", val);
+        assert!(
+            val > 0.5,
+            "Ease out should be > 0.5 at midpoint, got {}",
+            val
+        );
     }
 
     #[test]
     fn test_ease_in() {
         let val = EasingFunction::EaseIn.evaluate(0.5);
-        assert!(val < 0.5, "Ease in should be < 0.5 at midpoint, got {}", val);
+        assert!(
+            val < 0.5,
+            "Ease in should be < 0.5 at midpoint, got {}",
+            val
+        );
     }
 
     #[test]
@@ -271,6 +310,9 @@ mod tests {
     #[test]
     fn test_spring_returns_to_one() {
         let val = EasingFunction::Spring.evaluate(1.0);
-        assert!((val - 1.0).abs() < 0.05, "Spring should approach 1.0 at end");
+        assert!(
+            (val - 1.0).abs() < 0.05,
+            "Spring should approach 1.0 at end"
+        );
     }
 }

@@ -76,10 +76,11 @@ pub struct PipelineOutput {
 
 /// Decide the pipeline mode from config + input.
 pub fn determine_mode(config: &VidCraftConfig, input: &PipelineInput) -> PipelineMode {
-    if let Some(bt) = input.blogger_type.as_ref() {
-        if bt.is_template_based() && input.style_file.is_some() {
-            return PipelineMode::Template;
-        }
+    if let Some(bt) = input.blogger_type.as_ref()
+        && bt.is_template_based()
+        && input.style_file.is_some()
+    {
+        return PipelineMode::Template;
     }
     if !config.has_llm_key() {
         return PipelineMode::Offline;

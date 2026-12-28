@@ -1,20 +1,21 @@
 //! VidCraft Pipeline Orchestrator.
 //!
 //! Wires the engines together into the full generation pipeline:
-//!   1. Style:      load .style / extract from reference video / default for blogger type
-//!   2. Storyboard: LLM storyboard planner (or offline template fallback)
-//!   3. Materials:  curate user materials (round-robin), generate missing shots
-//!                  (AI image if configured, otherwise placeholder clip)
-//!   4. Animation:  build keyframe timeline (per-shot cues offset by shot start,
-//!                  shots without cues get cues from the blogger-type animation preset)
-//!   5. Compose:    grade + trim to shot durations + transitions + overlay + export
-//!   6. Review:     re-analyze output video, compute style similarity, and
-//!                  rework (adjust grade) up to 3 rounds when below 0.85
+//!
+//! 1. **Style** — load `.style` / extract from reference video / default for blogger type
+//! 2. **Storyboard** — LLM storyboard planner (or offline template fallback)
+//! 3. **Materials** — curate user materials (round-robin), generate missing shots
+//!    (AI image if configured, otherwise placeholder clip)
+//! 4. **Animation** — build keyframe timeline; shot cues are offset by the shot start,
+//!    and shots without cues get cues from the blogger-type animation preset
+//! 5. **Compose** — grade + trim to shot durations + transitions + overlay + export
+//! 6. **Review** — re-analyze the output video, compute style similarity, and
+//!    rework (adjust grade) up to 3 rounds when below 0.85
 
-use vidcraft_core::pipeline::{determine_mode, PipelineInput, PipelineMode, PipelineOutput};
-use vidcraft_core::style::StyleProfile;
-use vidcraft_core::VidCraftConfig;
 use std::path::{Path, PathBuf};
+use vidcraft_core::VidCraftConfig;
+use vidcraft_core::pipeline::{PipelineInput, PipelineMode, PipelineOutput, determine_mode};
+use vidcraft_core::style::StyleProfile;
 
 /// Similarity threshold for the quality review gate.
 const REVIEW_THRESHOLD: f64 = 0.85;
@@ -46,14 +47,30 @@ impl PipelineOrchestrator {
 
         // ── Step 1: Style ──────────────────────────────────────
         let style = self.resolve_style(&input, &gateway, &mut messages).await?;
-        tracing::info!("Style ready: {} (confidence {:.2})", style.style_name, style.meta.overall_confidence);
+        tracing::info!(
+            "Style ready: {} (confidence {:.2})",
+            style.style_name,
+            style.meta.overall_confidence
+        );
 
         // ── Step 2: Storyboard ─────────────────────────────────
-        let target_duration = input.target_duration_sec
+        let target_duration = input
+            .target_duration_sec
             .unwrap_or_else(|| style.rhythm.avg_shot_duration_sec.max(2.0) * 12.0);
         let planner = vidcraft_content::StoryboardPlanner::new();
-        let storyboard = planner.plan(&input.creative_text, &style, target_duration, Some(&gateway)).await?;
-        tracing::info!("Storyboard: {} shots, {:.1}s", storyboard.shots.len(), storyboard.total_duration_sec);
+        let storyboard = planner
+            .plan(
+                &input.creative_text,
+                &style,
+                target_duration,
+                Some(&gateway),
+            )
+            .await?;
+        tracing::info!(
+            "Storyboard: {} shots, {:.1}s",
+            storyboard.shots.len(),
+            storyboard.total_duration_sec
+        );
 
         // ── Step 3: Materials ──────────────────────────────────
         let work_dir = std::env::temp_dir().join(format!("vidcraft_run_{}", std::process::id()));
@@ -68,16 +85,24 @@ impl PipelineOrchestrator {
         let mut shot_files: Vec<(u32, PathBuf, f64)> = Vec::new();
         let mut generated_images = 0u32;
         for entry in &map.shots {
-            let shot = storyboard.shots.iter().find(|s| s.shot_id == entry.shot_id).unwrap();
+            let shot = storyboard
+                .shots
+                .iter()
+                .find(|s| s.shot_id == entry.shot_id)
+                .unwrap();
             let out = material_dir.join(format!("shot_{:03}.mp4", entry.shot_id));
 
             match &entry.clip_path {
                 Some(path) if Path::new(path).exists() => {
-                    std::fs::copy(path, &out).map_err(|e| PipelineError::Io(format!("copy material: {}", e)))?;
+                    std::fs::copy(path, &out)
+                        .map_err(|e| PipelineError::Io(format!("copy material: {}", e)))?;
                     shot_files.push((entry.shot_id, out, shot.duration_sec));
                 }
                 _ => {
-                    let desc = entry.generation_prompt.as_deref().unwrap_or(&shot.visual_description);
+                    let desc = entry
+                        .generation_prompt
+                        .as_deref()
+                        .unwrap_or(&shot.visual_description);
                     // Try AI image generation first (needs an image API key)
                     let mut used_ai = false;
                     if gateway.image_available() {
@@ -102,34 +127,50 @@ impl PipelineOrchestrator {
             }
         }
         if generated_images > 0 {
-            messages.push(format!("AI generated {} images for missing shots", generated_images));
+            messages.push(format!(
+                "AI generated {} images for missing shots",
+                generated_images
+            ));
         }
-        tracing::info!("Materials ready: {} shots ({} AI images)", shot_files.len(), generated_images);
+        tracing::info!(
+            "Materials ready: {} shots ({} AI images)",
+            shot_files.len(),
+            generated_images
+        );
 
         // ── Step 4: Animation timeline ─────────────────────────
         // Cues from the storyboard are per-shot relative times — offset by the
         // cumulative shot duration. Shots without cues get cues from the
         // blogger-type animation preset.
         let director = vidcraft_animation::AnimationDirector::new();
-        let preset = vidcraft_animation::presets::preset_for_blogger_code(&style.blogger_type.primary)
-            .unwrap_or_else(vidcraft_animation::presets::default_preset);
+        let preset =
+            vidcraft_animation::presets::preset_for_blogger_code(&style.blogger_type.primary)
+                .unwrap_or_else(vidcraft_animation::presets::default_preset);
         let all_cues = build_timeline_cues(&storyboard, preset);
         let timeline = director.build_timeline(&all_cues, &style);
-        tracing::info!("Animation timeline: {} elements (preset: {})", timeline.elements.len(), preset.name);
+        tracing::info!(
+            "Animation timeline: {} elements (preset: {})",
+            timeline.elements.len(),
+            preset.name
+        );
 
         // ── Step 5+6: Compose + quality review loop ────────────
         let composer = vidcraft_composer::Composer::new();
-        let platform = input.platform.as_deref()
+        let platform = input
+            .platform
+            .as_deref()
             .and_then(vidcraft_composer::ExportPlatform::from_str)
-            .unwrap_or_else(|| vidcraft_composer::ExportPlatform::from_str(&style.platform.native_ratio)
-                .unwrap_or(vidcraft_composer::ExportPlatform::Douyin));
+            .unwrap_or_else(|| {
+                vidcraft_composer::ExportPlatform::from_str(&style.platform.native_ratio)
+                    .unwrap_or(vidcraft_composer::ExportPlatform::Douyin)
+            });
         let export_config = platform.default_config();
         let out_path = Path::new(&input.output_path);
 
-        if let Some(parent) = out_path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent).ok();
-            }
+        if let Some(parent) = out_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).ok();
         }
 
         let shot_durations: Vec<f64> = shot_files.iter().map(|(_, _, d)| *d).collect();
@@ -142,33 +183,44 @@ impl PipelineOrchestrator {
         let mut best_style = style.clone();
 
         loop {
-            let result = composer.compose(
-                &current_style,
-                &material_dir,
-                &shot_durations,
-                &timeline,
-                &export_config,
-                bgm_path,
-                out_path,
-            ).await?;
+            let result = composer
+                .compose(
+                    &current_style,
+                    &material_dir,
+                    &shot_durations,
+                    &timeline,
+                    &export_config,
+                    bgm_path,
+                    out_path,
+                )
+                .await?;
             review_rounds += 1;
             tracing::info!(
                 "Compose round {}: {} ({:.1}s, {} bytes)",
-                review_rounds, result.output_path, result.duration_sec, result.file_size_bytes
+                review_rounds,
+                result.output_path,
+                result.duration_sec,
+                result.file_size_bytes
             );
 
-            match vidcraft_style::StyleAnalyzer::new().extract(
-                vidcraft_style::StyleExtractionConfig {
-                    video_path: input.output_path.clone(),
-                    user_hint: None,
-                    extraction_depth: vidcraft_style::ExtractionDepth::VisualOnly,
-                    keyframe_count: 12,
-                },
-                None,
-            ).await {
+            match vidcraft_style::StyleAnalyzer::new()
+                .extract(
+                    vidcraft_style::StyleExtractionConfig {
+                        video_path: input.output_path.clone(),
+                        user_hint: None,
+                        extraction_depth: vidcraft_style::ExtractionDepth::VisualOnly,
+                        keyframe_count: 12,
+                    },
+                    None,
+                )
+                .await
+            {
                 Ok(generated) => {
                     similarity = current_style.similarity_to(&generated);
-                    messages.push(format!("Review round {}: similarity {:.2}", review_rounds, similarity));
+                    messages.push(format!(
+                        "Review round {}: similarity {:.2}",
+                        review_rounds, similarity
+                    ));
                     if similarity > best_sim {
                         best_sim = similarity;
                         best_style = current_style.clone();
@@ -179,15 +231,19 @@ impl PipelineOrchestrator {
                     // Rework: damped nudge of saturation / contrast toward the measured gap
                     let sat_t = current_style.color.saturation;
                     let sat_m = generated.color.saturation;
-                    current_style.color.saturation = (sat_t + 0.5 * (sat_t - sat_m)).clamp(0.0, 1.0);
+                    current_style.color.saturation =
+                        (sat_t + 0.5 * (sat_t - sat_m)).clamp(0.0, 1.0);
                     let con_t = current_style.color.contrast;
                     let con_m = generated.color.contrast;
                     current_style.color.contrast = (con_t + 0.5 * (con_t - con_m)).clamp(0.1, 1.0);
                     tracing::info!(
                         "Similarity {:.2} < {:.2}: adjusting grade (sat {:.2}→{:.2}, contrast {:.2}→{:.2})",
-                        similarity, REVIEW_THRESHOLD,
-                        sat_t, current_style.color.saturation,
-                        con_t, current_style.color.contrast
+                        similarity,
+                        REVIEW_THRESHOLD,
+                        sat_t,
+                        current_style.color.saturation,
+                        con_t,
+                        current_style.color.contrast
                     );
                 }
                 Err(e) => {
@@ -199,19 +255,25 @@ impl PipelineOrchestrator {
 
         // If an earlier round scored best, re-compose once with that style so the
         // delivered video matches the reported (best) similarity.
-        if review_rounds > 1 && best_sim > similarity {
-            if let Ok(_) = composer.compose(
-                &best_style,
-                &material_dir,
-                &shot_durations,
-                &timeline,
-                &export_config,
-                bgm_path,
-                out_path,
-            ).await {
-                similarity = best_sim;
-                messages.push(format!("Reverted to best round output (similarity {:.2})", similarity));
-            }
+        if review_rounds > 1
+            && best_sim > similarity
+            && let Ok(_) = composer
+                .compose(
+                    &best_style,
+                    &material_dir,
+                    &shot_durations,
+                    &timeline,
+                    &export_config,
+                    bgm_path,
+                    out_path,
+                )
+                .await
+        {
+            similarity = best_sim;
+            messages.push(format!(
+                "Reverted to best round output (similarity {:.2})",
+                similarity
+            ));
         }
 
         Ok(PipelineOutput {
@@ -239,15 +301,18 @@ impl PipelineOrchestrator {
         }
 
         if let Some(video) = &input.reference_video {
-            match vidcraft_style::StyleAnalyzer::new().extract(
-                vidcraft_style::StyleExtractionConfig {
-                    video_path: video.clone(),
-                    user_hint: None,
-                    extraction_depth: vidcraft_style::ExtractionDepth::Full,
-                    keyframe_count: 20,
-                },
-                Some(gateway),
-            ).await {
+            match vidcraft_style::StyleAnalyzer::new()
+                .extract(
+                    vidcraft_style::StyleExtractionConfig {
+                        video_path: video.clone(),
+                        user_hint: None,
+                        extraction_depth: vidcraft_style::ExtractionDepth::Full,
+                        keyframe_count: 20,
+                    },
+                    Some(gateway),
+                )
+                .await
+            {
                 Ok(p) => {
                     messages.push(format!("Style extracted from {}", video));
                     return Ok(p);
@@ -310,8 +375,16 @@ fn generate_placeholder_clip(
     style: &StyleProfile,
 ) -> Result<(), PipelineError> {
     let dur = duration_sec.clamp(1.0, 15.0);
-    let w = if style.composition.aspect_ratio == "9:16" { 720 } else { 1280 };
-    let h = if style.composition.aspect_ratio == "9:16" { 1280 } else { 720 };
+    let w = if style.composition.aspect_ratio == "9:16" {
+        720
+    } else {
+        1280
+    };
+    let h = if style.composition.aspect_ratio == "9:16" {
+        1280
+    } else {
+        720
+    };
 
     // Escape text for drawtext filter
     let safe = description
@@ -406,8 +479,24 @@ mod tests {
         let sb = Storyboard {
             total_duration_sec: 10.0,
             shots: vec![
-                shot(1, 4.0, vec![AnimationCue { time_sec: 0.5, animation: "a".into(), content: "x".into() }]),
-                shot(2, 6.0, vec![AnimationCue { time_sec: 1.0, animation: "b".into(), content: "y".into() }]),
+                shot(
+                    1,
+                    4.0,
+                    vec![AnimationCue {
+                        time_sec: 0.5,
+                        animation: "a".into(),
+                        content: "x".into(),
+                    }],
+                ),
+                shot(
+                    2,
+                    6.0,
+                    vec![AnimationCue {
+                        time_sec: 1.0,
+                        animation: "b".into(),
+                        content: "y".into(),
+                    }],
+                ),
             ],
         };
         let preset = vidcraft_animation::presets::default_preset();
@@ -415,7 +504,11 @@ mod tests {
         assert_eq!(cues.len(), 2);
         assert!((cues[0].time_sec - 0.5).abs() < 1e-9);
         // second cue must be offset by the first shot's 4.0s duration
-        assert!((cues[1].time_sec - 5.0).abs() < 1e-9, "got {}", cues[1].time_sec);
+        assert!(
+            (cues[1].time_sec - 5.0).abs() < 1e-9,
+            "got {}",
+            cues[1].time_sec
+        );
     }
 
     #[test]
@@ -441,6 +534,10 @@ mod tests {
         let n = preset.elements.len();
         assert_eq!(cues.len(), 2 * n);
         assert!(cues[..n].iter().all(|c| c.time_sec < 4.0));
-        assert!(cues[n..].iter().all(|c| c.time_sec >= 4.0 && c.time_sec < 8.0));
+        assert!(
+            cues[n..]
+                .iter()
+                .all(|c| c.time_sec >= 4.0 && c.time_sec < 8.0)
+        );
     }
 }

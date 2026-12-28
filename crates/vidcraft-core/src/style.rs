@@ -192,25 +192,40 @@ pub struct CameraProfile {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct CameraMovementDist {
-    #[serde(default)] pub static_: f64,
-    #[serde(default)] pub handheld: f64,
-    #[serde(default)] pub smooth_pan: f64,
-    #[serde(default)] pub drone: f64,
-    #[serde(default)] pub zoom_in: f64,
-    #[serde(default)] pub zoom_out: f64,
-    #[serde(default)] pub overhead: f64,
-    #[serde(default)] pub pov: f64,
+    #[serde(default)]
+    pub static_: f64,
+    #[serde(default)]
+    pub handheld: f64,
+    #[serde(default)]
+    pub smooth_pan: f64,
+    #[serde(default)]
+    pub drone: f64,
+    #[serde(default)]
+    pub zoom_in: f64,
+    #[serde(default)]
+    pub zoom_out: f64,
+    #[serde(default)]
+    pub overhead: f64,
+    #[serde(default)]
+    pub pov: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ShotTypeDist {
-    #[serde(default)] pub wide: f64,
-    #[serde(default)] pub medium: f64,
-    #[serde(default)] pub medium_close_up: f64,
-    #[serde(default)] pub close_up: f64,
-    #[serde(default)] pub extreme_close_up: f64,
-    #[serde(default)] pub overhead: f64,
-    #[serde(default)] pub low_angle: f64,
+    #[serde(default)]
+    pub wide: f64,
+    #[serde(default)]
+    pub medium: f64,
+    #[serde(default)]
+    pub medium_close_up: f64,
+    #[serde(default)]
+    pub close_up: f64,
+    #[serde(default)]
+    pub extreme_close_up: f64,
+    #[serde(default)]
+    pub overhead: f64,
+    #[serde(default)]
+    pub low_angle: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -232,12 +247,18 @@ pub struct TransitionProfile {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct TransitionDist {
-    #[serde(default)] pub cut: f64,
-    #[serde(default)] pub dissolve: f64,
-    #[serde(default)] pub fade_to_black: f64,
-    #[serde(default)] pub zoom_transition: f64,
-    #[serde(default)] pub wipe: f64,
-    #[serde(default)] pub glitch: f64,
+    #[serde(default)]
+    pub cut: f64,
+    #[serde(default)]
+    pub dissolve: f64,
+    #[serde(default)]
+    pub fade_to_black: f64,
+    #[serde(default)]
+    pub zoom_transition: f64,
+    #[serde(default)]
+    pub wipe: f64,
+    #[serde(default)]
+    pub glitch: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -584,8 +605,11 @@ impl StyleProfile {
         let mut weights = 0.0;
 
         // Rhythm (weight 0.25)
-        let rhythm_sim = 1.0 - (self.rhythm.avg_shot_duration_sec - other.rhythm.avg_shot_duration_sec).abs()
-            .min(5.0) / 5.0;
+        let rhythm_sim = 1.0
+            - (self.rhythm.avg_shot_duration_sec - other.rhythm.avg_shot_duration_sec)
+                .abs()
+                .min(5.0)
+                / 5.0;
         total += rhythm_sim * 0.25;
         weights += 0.25;
 
@@ -595,15 +619,20 @@ impl StyleProfile {
         weights += 0.20;
 
         // Camera (weight 0.15)
-        let camera_sim = 1.0 - (self.camera.stabilization_level - other.camera.stabilization_level).abs();
+        let camera_sim =
+            1.0 - (self.camera.stabilization_level - other.camera.stabilization_level).abs();
         total += camera_sim * 0.15;
         weights += 0.15;
 
         // Typography (weight 0.15)
         let typo_sim = if self.typography.style_category == other.typography.style_category
-            || matches!((&self.typography.style_category, &other.typography.style_category),
-                (TextStyleCategory::None, _) | (_, TextStyleCategory::None))
-        {
+            || matches!(
+                (
+                    &self.typography.style_category,
+                    &other.typography.style_category
+                ),
+                (TextStyleCategory::None, _) | (_, TextStyleCategory::None)
+            ) {
             1.0
         } else {
             0.3
@@ -612,13 +641,19 @@ impl StyleProfile {
         weights += 0.15;
 
         // Transitions (weight 0.10)
-        let trans_sim = 1.0 - (self.transitions.average_duration_sec - other.transitions.average_duration_sec)
-            .abs().min(1.0);
+        let trans_sim = 1.0
+            - (self.transitions.average_duration_sec - other.transitions.average_duration_sec)
+                .abs()
+                .min(1.0);
         total += trans_sim * 0.10;
         weights += 0.10;
 
         // Audio (weight 0.10)
-        let audio_sim = if self.audio.bgm.present == other.audio.bgm.present { 1.0 } else { 0.3 };
+        let audio_sim = if self.audio.bgm.present == other.audio.bgm.present {
+            1.0
+        } else {
+            0.3
+        };
         total += audio_sim * 0.10;
         weights += 0.10;
 
@@ -779,7 +814,10 @@ impl StyleProfile {
 
         p.meta.overall_confidence = 0.5;
         p.meta.editable_params = vec![
-            "saturation".into(), "contrast".into(), "bgm_volume".into(), "text_density".into(),
+            "saturation".into(),
+            "contrast".into(),
+            "bgm_volume".into(),
+            "text_density".into(),
         ];
         p.meta.locked_params = vec!["aspect_ratio".into()];
         p
@@ -818,7 +856,11 @@ mod tests {
     fn test_similarity_self_is_one() {
         let p = StyleProfile::for_blogger_type(&BloggerType::A1DailyVlog);
         let sim = p.similarity_to(&p);
-        assert!((sim - 1.0).abs() < 1e-9, "self similarity should be 1.0, got {}", sim);
+        assert!(
+            (sim - 1.0).abs() < 1e-9,
+            "self similarity should be 1.0, got {}",
+            sim
+        );
     }
 
     #[test]
@@ -835,6 +877,10 @@ mod tests {
         let a = StyleProfile::for_blogger_type(&BloggerType::C1ImmersiveCooking);
         let b = StyleProfile::for_blogger_type(&BloggerType::I2SportsReport);
         let sim = a.similarity_to(&b);
-        assert!(sim < 1.0, "different blogger types should not be identical: {}", sim);
+        assert!(
+            sim < 1.0,
+            "different blogger types should not be identical: {}",
+            sim
+        );
     }
 }

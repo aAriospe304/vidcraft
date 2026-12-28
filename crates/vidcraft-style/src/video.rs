@@ -32,8 +32,10 @@ pub struct Frame {
 pub fn probe_video(path: &Path) -> Result<VideoInfo, FfmpegError> {
     let output = Command::new("ffprobe")
         .args([
-            "-v", "quiet",
-            "-print_format", "json",
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
             "-show_format",
             "-show_streams",
         ])
@@ -51,7 +53,8 @@ pub fn probe_video(path: &Path) -> Result<VideoInfo, FfmpegError> {
         .map_err(|e| FfmpegError::ParseError(format!("ffprobe JSON: {}", e)))?;
 
     let format = &probe["format"];
-    let duration = format["duration"].as_str()
+    let duration = format["duration"]
+        .as_str()
         .and_then(|s| s.parse::<f64>().ok())
         .unwrap_or(0.0);
 
@@ -69,7 +72,8 @@ pub fn probe_video(path: &Path) -> Result<VideoInfo, FfmpegError> {
         (1920, 1080, 30.0, "unknown".into())
     };
 
-    let bitrate = format["bit_rate"].as_str()
+    let bitrate = format["bit_rate"]
+        .as_str()
         .and_then(|s| s.parse::<u64>().ok())
         .map(|b| b / 1000)
         .unwrap_or(0);
@@ -93,8 +97,7 @@ pub fn extract_keyframes(
     count: u32,
     output_dir: &Path,
 ) -> Result<Vec<String>, FfmpegError> {
-    std::fs::create_dir_all(output_dir)
-        .map_err(|e| FfmpegError::Io(e.to_string()))?;
+    std::fs::create_dir_all(output_dir).map_err(|e| FfmpegError::Io(e.to_string()))?;
 
     let info = probe_video(video_path)?;
     let interval = if count > 1 {
@@ -110,16 +113,9 @@ pub fn extract_keyframes(
         let output_path = output_dir.join(format!("frame_{:04}.png", i));
 
         let status = Command::new("ffmpeg")
-            .args([
-                "-y",
-                "-ss", &format!("{:.3}", time_sec),
-                "-i",
-            ])
+            .args(["-y", "-ss", &format!("{:.3}", time_sec), "-i"])
             .arg(video_path)
-            .args([
-                "-vframes", "1",
-                "-q:v", "2",
-            ])
+            .args(["-vframes", "1", "-q:v", "2"])
             .arg(&output_path)
             .output()
             .map_err(|e| FfmpegError::FfmpegNotFound(format!("ffmpeg: {}", e)))?;
@@ -133,18 +129,18 @@ pub fn extract_keyframes(
 }
 
 /// Extract audio waveform as raw samples for analysis.
-pub fn extract_audio(
-    video_path: &Path,
-    output_wav: &Path,
-) -> Result<(), FfmpegError> {
+pub fn extract_audio(video_path: &Path, output_wav: &Path) -> Result<(), FfmpegError> {
     let status = Command::new("ffmpeg")
         .args(["-y", "-i"])
         .arg(video_path)
         .args([
-            "-vn",                // No video
-            "-acodec", "pcm_s16le", // 16-bit PCM
-            "-ar", "22050",       // 22.05 kHz (enough for BPM detection)
-            "-ac", "1",           // Mono
+            "-vn", // No video
+            "-acodec",
+            "pcm_s16le", // 16-bit PCM
+            "-ar",
+            "22050", // 22.05 kHz (enough for BPM detection)
+            "-ac",
+            "1", // Mono
         ])
         .arg(output_wav)
         .output()
@@ -165,6 +161,7 @@ pub fn get_duration(path: &Path) -> Result<f64, FfmpegError> {
 }
 
 /// Encode frames + audio into a final video file.
+#[allow(clippy::too_many_arguments)]
 pub fn encode_video(
     input_frames_dir: &Path,
     audio_path: Option<&Path>,
@@ -176,11 +173,16 @@ pub fn encode_video(
     bitrate_mbps: f64,
 ) -> Result<(), FfmpegError> {
     let fps_str = format!("{}", fps);
-    let frame_pattern = input_frames_dir.join("frame_%04d.png").to_string_lossy().to_string();
+    let frame_pattern = input_frames_dir
+        .join("frame_%04d.png")
+        .to_string_lossy()
+        .to_string();
     let mut args: Vec<String> = vec![
         "-y".into(),
-        "-framerate".into(), fps_str.clone(),
-        "-i".into(), frame_pattern.clone(),
+        "-framerate".into(),
+        fps_str.clone(),
+        "-i".into(),
+        frame_pattern.clone(),
     ];
 
     // Add audio if provided
@@ -198,15 +200,25 @@ pub fn encode_video(
         _ => "libx264".to_string(),
     };
     args.extend_from_slice(&[
-        "-c:v".into(), codec_str,
-        "-b:v".into(), bitrate,
-        "-pix_fmt".into(), "yuv420p".into(),
-        "-s".into(), size,
+        "-c:v".into(),
+        codec_str,
+        "-b:v".into(),
+        bitrate,
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-s".into(),
+        size,
     ]);
 
     // Map audio if present
     if audio_path.is_some() {
-        args.extend_from_slice(&["-c:a".into(), "aac".into(), "-b:a".into(), "128k".into(), "-shortest".into()]);
+        args.extend_from_slice(&[
+            "-c:a".into(),
+            "aac".into(),
+            "-b:a".into(),
+            "128k".into(),
+            "-shortest".into(),
+        ]);
     }
 
     args.push(output_path.to_string_lossy().to_string());

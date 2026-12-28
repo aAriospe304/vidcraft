@@ -263,30 +263,70 @@ impl BloggerType {
     /// The category this type belongs to.
     pub fn category(&self) -> BlogCategory {
         match self {
-            Self::A1DailyVlog | Self::A2SilentScenery | Self::A3SoloLiving
-            | Self::A4CommuteRecord | Self::A5CampusDaily | Self::A6ParentingDaily
-            | Self::A7PetDaily | Self::A8WorkLife => BlogCategory::DailyLife,
-            Self::B1AerialLandscape | Self::B2CityWalk | Self::B3WildernessHike
-            | Self::B4IslandSlowLife | Self::B5Countryside | Self::B6CrossBorderTravel
-            | Self::B7FourSeasons | Self::B8CityNightscape => BlogCategory::SceneryTravel,
-            Self::C1ImmersiveCooking | Self::C2HandmadeDiy | Self::C3ImmersiveStorage
-            | Self::C4PaintingCalligraphy | Self::C5CoffeeTea | Self::C6FloralGardening
-            | Self::C7FitnessFollow | Self::C8InstrumentPerformance => BlogCategory::LifeSkills,
-            Self::D1Timelapse | Self::D2SlowMotion | Self::D3StreetCapture
-            | Self::D4LightArt | Self::D5MiniatureScene | Self::D6FluidExperiment => BlogCategory::CreativeVisual,
-            Self::E1WhiteNoise | Self::E2CommutePov | Self::E3CloudStudy
-            | Self::E4NaturalSoundscape | Self::E5CityWhiteNoise => BlogCategory::ZeroExpression,
-            Self::F1VintageItems | Self::F2ConstructionSite | Self::F3FarmWork
-            | Self::F4StrayAnimalFeeding | Self::F5BusRouteRecord | Self::F6ScrapRecycling
-            | Self::F7TraditionalCraft | Self::F8AquariumMaintenance => BlogCategory::NicheVertical,
-            Self::G1StreamClip | Self::G2GameScenery | Self::G3JournalCollage
-            | Self::G4AsmrEating | Self::G5CloudShopping | Self::G6MarbleTrack => BlogCategory::EmergingPlatform,
-            Self::H1RandomFragments | Self::H2LongTermRecord
-            | Self::H3WeatherRandom | Self::H4OldAlleyWalk => BlogCategory::Unthemed,
-            Self::I1EntertainmentGossip | Self::I2SportsReport | Self::I3SocialNews
-            | Self::I4FinanceUpdate | Self::I5TechReview | Self::I6DailyGoods
-            | Self::I7BeautyDupe | Self::I8FoodCheckin | Self::I9RentalGoods
-            | Self::I10SnackReview | Self::I11MovieClip => BlogCategory::MassProduction,
+            Self::A1DailyVlog
+            | Self::A2SilentScenery
+            | Self::A3SoloLiving
+            | Self::A4CommuteRecord
+            | Self::A5CampusDaily
+            | Self::A6ParentingDaily
+            | Self::A7PetDaily
+            | Self::A8WorkLife => BlogCategory::DailyLife,
+            Self::B1AerialLandscape
+            | Self::B2CityWalk
+            | Self::B3WildernessHike
+            | Self::B4IslandSlowLife
+            | Self::B5Countryside
+            | Self::B6CrossBorderTravel
+            | Self::B7FourSeasons
+            | Self::B8CityNightscape => BlogCategory::SceneryTravel,
+            Self::C1ImmersiveCooking
+            | Self::C2HandmadeDiy
+            | Self::C3ImmersiveStorage
+            | Self::C4PaintingCalligraphy
+            | Self::C5CoffeeTea
+            | Self::C6FloralGardening
+            | Self::C7FitnessFollow
+            | Self::C8InstrumentPerformance => BlogCategory::LifeSkills,
+            Self::D1Timelapse
+            | Self::D2SlowMotion
+            | Self::D3StreetCapture
+            | Self::D4LightArt
+            | Self::D5MiniatureScene
+            | Self::D6FluidExperiment => BlogCategory::CreativeVisual,
+            Self::E1WhiteNoise
+            | Self::E2CommutePov
+            | Self::E3CloudStudy
+            | Self::E4NaturalSoundscape
+            | Self::E5CityWhiteNoise => BlogCategory::ZeroExpression,
+            Self::F1VintageItems
+            | Self::F2ConstructionSite
+            | Self::F3FarmWork
+            | Self::F4StrayAnimalFeeding
+            | Self::F5BusRouteRecord
+            | Self::F6ScrapRecycling
+            | Self::F7TraditionalCraft
+            | Self::F8AquariumMaintenance => BlogCategory::NicheVertical,
+            Self::G1StreamClip
+            | Self::G2GameScenery
+            | Self::G3JournalCollage
+            | Self::G4AsmrEating
+            | Self::G5CloudShopping
+            | Self::G6MarbleTrack => BlogCategory::EmergingPlatform,
+            Self::H1RandomFragments
+            | Self::H2LongTermRecord
+            | Self::H3WeatherRandom
+            | Self::H4OldAlleyWalk => BlogCategory::Unthemed,
+            Self::I1EntertainmentGossip
+            | Self::I2SportsReport
+            | Self::I3SocialNews
+            | Self::I4FinanceUpdate
+            | Self::I5TechReview
+            | Self::I6DailyGoods
+            | Self::I7BeautyDupe
+            | Self::I8FoodCheckin
+            | Self::I9RentalGoods
+            | Self::I10SnackReview
+            | Self::I11MovieClip => BlogCategory::MassProduction,
         }
     }
 
@@ -298,14 +338,21 @@ impl BloggerType {
 
     /// Whether this type typically has zero on-screen text/subtitles.
     pub fn is_zero_text(&self) -> bool {
-        matches!(self.category(), BlogCategory::ZeroExpression | BlogCategory::Unthemed)
-            || matches!(self, Self::A2SilentScenery | Self::D1Timelapse | Self::D2SlowMotion)
+        matches!(
+            self.category(),
+            BlogCategory::ZeroExpression | BlogCategory::Unthemed
+        ) || matches!(
+            self,
+            Self::A2SilentScenery | Self::D1Timelapse | Self::D2SlowMotion
+        )
     }
 
     /// Default export aspect ratio.
     pub fn default_aspect_ratio(&self) -> &'static str {
         match self.category() {
-            BlogCategory::SceneryTravel | BlogCategory::CreativeVisual | BlogCategory::ZeroExpression => "16:9",
+            BlogCategory::SceneryTravel
+            | BlogCategory::CreativeVisual
+            | BlogCategory::ZeroExpression => "16:9",
             _ => "9:16",
         }
     }
@@ -314,22 +361,70 @@ impl BloggerType {
     pub fn all() -> &'static [BloggerType] {
         use BloggerType::*;
         &[
-            A1DailyVlog, A2SilentScenery, A3SoloLiving, A4CommuteRecord, A5CampusDaily,
-            A6ParentingDaily, A7PetDaily, A8WorkLife,
-            B1AerialLandscape, B2CityWalk, B3WildernessHike, B4IslandSlowLife,
-            B5Countryside, B6CrossBorderTravel, B7FourSeasons, B8CityNightscape,
-            C1ImmersiveCooking, C2HandmadeDiy, C3ImmersiveStorage, C4PaintingCalligraphy,
-            C5CoffeeTea, C6FloralGardening, C7FitnessFollow, C8InstrumentPerformance,
-            D1Timelapse, D2SlowMotion, D3StreetCapture, D4LightArt, D5MiniatureScene, D6FluidExperiment,
-            E1WhiteNoise, E2CommutePov, E3CloudStudy, E4NaturalSoundscape, E5CityWhiteNoise,
-            F1VintageItems, F2ConstructionSite, F3FarmWork, F4StrayAnimalFeeding,
-            F5BusRouteRecord, F6ScrapRecycling, F7TraditionalCraft, F8AquariumMaintenance,
-            G1StreamClip, G2GameScenery, G3JournalCollage, G4AsmrEating,
-            G5CloudShopping, G6MarbleTrack,
-            H1RandomFragments, H2LongTermRecord, H3WeatherRandom, H4OldAlleyWalk,
-            I1EntertainmentGossip, I2SportsReport, I3SocialNews, I4FinanceUpdate,
-            I5TechReview, I6DailyGoods, I7BeautyDupe, I8FoodCheckin,
-            I9RentalGoods, I10SnackReview, I11MovieClip,
+            A1DailyVlog,
+            A2SilentScenery,
+            A3SoloLiving,
+            A4CommuteRecord,
+            A5CampusDaily,
+            A6ParentingDaily,
+            A7PetDaily,
+            A8WorkLife,
+            B1AerialLandscape,
+            B2CityWalk,
+            B3WildernessHike,
+            B4IslandSlowLife,
+            B5Countryside,
+            B6CrossBorderTravel,
+            B7FourSeasons,
+            B8CityNightscape,
+            C1ImmersiveCooking,
+            C2HandmadeDiy,
+            C3ImmersiveStorage,
+            C4PaintingCalligraphy,
+            C5CoffeeTea,
+            C6FloralGardening,
+            C7FitnessFollow,
+            C8InstrumentPerformance,
+            D1Timelapse,
+            D2SlowMotion,
+            D3StreetCapture,
+            D4LightArt,
+            D5MiniatureScene,
+            D6FluidExperiment,
+            E1WhiteNoise,
+            E2CommutePov,
+            E3CloudStudy,
+            E4NaturalSoundscape,
+            E5CityWhiteNoise,
+            F1VintageItems,
+            F2ConstructionSite,
+            F3FarmWork,
+            F4StrayAnimalFeeding,
+            F5BusRouteRecord,
+            F6ScrapRecycling,
+            F7TraditionalCraft,
+            F8AquariumMaintenance,
+            G1StreamClip,
+            G2GameScenery,
+            G3JournalCollage,
+            G4AsmrEating,
+            G5CloudShopping,
+            G6MarbleTrack,
+            H1RandomFragments,
+            H2LongTermRecord,
+            H3WeatherRandom,
+            H4OldAlleyWalk,
+            I1EntertainmentGossip,
+            I2SportsReport,
+            I3SocialNews,
+            I4FinanceUpdate,
+            I5TechReview,
+            I6DailyGoods,
+            I7BeautyDupe,
+            I8FoodCheckin,
+            I9RentalGoods,
+            I10SnackReview,
+            I11MovieClip,
         ]
     }
 }
@@ -375,7 +470,12 @@ mod tests {
     #[test]
     fn test_categories_counts() {
         use BlogCategory::*;
-        let count = |c: BlogCategory| BloggerType::all().iter().filter(|t| t.category() == c).count();
+        let count = |c: BlogCategory| {
+            BloggerType::all()
+                .iter()
+                .filter(|t| t.category() == c)
+                .count()
+        };
         assert_eq!(count(DailyLife), 8);
         assert_eq!(count(SceneryTravel), 8);
         assert_eq!(count(LifeSkills), 8);
@@ -385,8 +485,17 @@ mod tests {
         assert_eq!(count(EmergingPlatform), 6);
         assert_eq!(count(Unthemed), 4);
         assert_eq!(count(MassProduction), 11);
-        assert_eq!(count(DailyLife) + count(SceneryTravel) + count(LifeSkills) + count(CreativeVisual)
-            + count(ZeroExpression) + count(NicheVertical) + count(EmergingPlatform) + count(Unthemed)
-            + count(MassProduction), 64);
+        assert_eq!(
+            count(DailyLife)
+                + count(SceneryTravel)
+                + count(LifeSkills)
+                + count(CreativeVisual)
+                + count(ZeroExpression)
+                + count(NicheVertical)
+                + count(EmergingPlatform)
+                + count(Unthemed)
+                + count(MassProduction),
+            64
+        );
     }
 }

@@ -35,7 +35,9 @@ pub enum HeadroomType {
 }
 
 /// Analyze composition from keyframe images.
-pub fn analyze_composition(frame_paths: &[String]) -> Result<CompositionAnalysis, CompositionError> {
+pub fn analyze_composition(
+    frame_paths: &[String],
+) -> Result<CompositionAnalysis, CompositionError> {
     if frame_paths.is_empty() {
         return Err(CompositionError::NoFrames);
     }
@@ -103,8 +105,8 @@ pub fn analyze_composition(frame_paths: &[String]) -> Result<CompositionAnalysis
 
 /// Load a PNG frame into RGB pixel data.
 fn load_frame_png(path: &str) -> Result<Frame, CompositionError> {
-    let img = image::open(path)
-        .map_err(|e| CompositionError::ImageError(format!("{}: {}", path, e)))?;
+    let img =
+        image::open(path).map_err(|e| CompositionError::ImageError(format!("{}: {}", path, e)))?;
     let rgb = img.to_rgb8();
     let (w, h) = rgb.dimensions();
     Ok(Frame {
@@ -161,14 +163,18 @@ fn detect_subject_center(frame: &Frame) -> (f64, f64) {
             let center = frame.data[idx] as f64;
             let left = frame.data[idx - 3] as f64;
             let right = frame.data[idx + 3] as f64;
-            let up = frame.data[idx - w as usize * 3] as f64;
-            let down = frame.data[idx + w as usize * 3] as f64;
+            let up = frame.data[idx - w * 3] as f64;
+            let down = frame.data[idx + w * 3] as f64;
 
-            let edge_strength = ((center - left).abs() + (center - right).abs()
-                + (center - up).abs() + (center - down).abs()) / 4.0;
+            let edge_strength = ((center - left).abs()
+                + (center - right).abs()
+                + (center - up).abs()
+                + (center - down).abs())
+                / 4.0;
 
             // Weight = edge strength + brightness (subjects tend to be well-lit)
-            let brightness = (center + frame.data[idx + 1] as f64 + frame.data[idx + 2] as f64) / 3.0;
+            let brightness =
+                (center + frame.data[idx + 1] as f64 + frame.data[idx + 2] as f64) / 3.0;
             let weight = edge_strength * 2.0 + brightness * 0.5;
 
             weighted_x += (x as f64 / w as f64) * weight;

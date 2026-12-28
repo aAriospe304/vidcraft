@@ -1,163 +1,246 @@
 # VidCraft
 
 <p align="center">
-  <img src="docs/logo.svg" alt="VidCraft" width="200"/>
+  <img src="docs/logo.svg" alt="VidCraft" width="120"/>
+</p>
+
+<h3 align="center">Extract a video's style DNA. Generate new videos in that style — from one sentence.</h3>
+
+<p align="center">
+  <b>English</b> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 <p align="center">
-  <strong>开源视频风格提取与自动生成引擎</strong>
+  <a href="https://github.com/aAriospe304/vidcraft/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/aAriospe304/vidcraft/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
+  <a href="https://github.com/aAriospe304/vidcraft/releases"><img alt="Release" src="https://img.shields.io/github/v/release/aAriospe304/vidcraft?color=6c4cff"></a>
+  <a href="https://github.com/aAriospe304/vidcraft/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/aAriospe304/vidcraft?style=social"></a>
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.80%2B-orange">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey">
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License"></a>
-  <a href="https://github.com/vidcraft/vidcraft"><img src="https://img.shields.io/github/stars/vidcraft/vidcraft" alt="Stars"></a>
+  <img src="docs/demo.png" alt="VidCraft pipeline" width="820"/>
 </p>
+
+**VidCraft** is an open-source, offline-first video style engine written in Rust.
+Feed it any reference video and it extracts a portable `.style` file (a 5–50 KB JSON
+style profile: rhythm, color, camera, transitions, typography, audio, composition,
+template structure, blogger type, mood, branding, platform). Then give it one sentence
+and it plans a storyboard, curates materials, builds an animation timeline, grades,
+composites and exports a new video in the same style.
+
+- 🎬 **Style extraction** — FFmpeg + Rust CV/DSP analysis (cuts, color, composition, BPM, voiceover/BGM). Optional LLM enrichment for mood & blogger type.
+- ✍️ **One-sentence generation** — LLM storyboard planning with an offline template fallback, so it still runs without any API key.
+- 🧬 **64 blogger types** — 9 categories (daily vlog → news flash), each with a default style preset and an animation pack. All 64 presets ship in [`styles/`](styles).
+- 🎞 **29 animation preset packs** — text, data widgets, stickers, progress bars, transitions, with keyframe easing (bounce/elastic/spring/cubic-bezier).
+- 🏭 **Mass production** — extract a template structure from a video, fill it from a text list, batch-render.
+- 🧩 **Style mixing** — combine the color of one `.style` with the rhythm of another.
+- 🔌 **WASM plugins** — custom analyzers/animation/transitions/exporters running in a wasmtime sandbox (fuel-metered, 64 MB memory cap, zero imports).
+- 🖥 **Web UI + desktop** — `vidcraft serve` gives a local browser UI; `desktop/` wraps the same UI in a Tauri v2 native window.
+- 📤 **6 export targets** — Douyin, Bilibili, Xiaohongshu, WeChat Video, YouTube, Instagram (resolution/codec/bitrate presets).
 
 ---
 
-## 一句话定位
+## Quick start
 
-**上传任意参考视频 → AI 拆解出完整风格 DNA → 输入一句话创意 → 自动生成同风格新视频。**
-
-覆盖全部 64 类视频博主，从日常 vlog 到娱乐八卦速报，离线视频处理 + 在线 AI 推理可配。
-
-## 核心闭环
-
-```
-参考视频 ──→ [风格提取] ──→ .style 风格文件 ──┐
-                                              ├──→ [后期合成] ──→ 最终视频
-用户创意 ──→ [内容生成] ──→ 分镜 + 素材 ──────┘
-```
-
-## 功能特性
-
-- **12 维度风格提取** — 节奏/色调/运镜/转场/字幕/音频/构图/模板结构/博主类型/情绪/品牌/平台
-- **一句话成片** — 输入「今天去成都吃了一顿火锅」→ 自动规划分镜、匹配素材、生成动画、合成视频
-- **64 类博主全覆盖** — 从日常 vlog 到娱乐八卦速报，每类有专属风格预设和动画包
-- **风格复刻** — 上传喜欢的博主视频 → 提取 .style → 用自己的内容生成同风格视频
-- **26 个动画预设包** — 美食/数码/知识/户外/美妆/资讯/无声/剧情……
-- **量产模式** — 上传模板视频 → 提取模板结构 → 批量输入文案 → 秒级出片
-- **多平台自适应导出** — 抖音/B站/小红书/视频号/YouTube 一键适配
-- **风格市场** — .style 文件上传/下载/混搭/评分，极轻量（5-50KB）
-- **WASM 插件系统** — 自定义风格提取器/动画/转场/导出/素材源
-
-## 离线与在线
-
-| 功能 | 离线 | 说明 |
-|------|:--:|------|
-| 视频解码/编码 | ✓ | FFmpeg 本地 |
-| 风格视觉分析（色调/构图/切镜） | ✓ | 本地分析（Rust + FFmpeg） |
-| 音频分析（BPM/分离/分类） | ✓ | 本地 DSP |
-| 动画叠加 + 调色 + 导出 | ✓ | FFmpeg 滤镜 |
-| LLM 分镜规划 | ✗ | 需配置 OpenAI/Claude/DeepSeek API Key |
-| AI 图像/视频生成 | ✗ | 需配置对应 API Key |
-| TTS 语音合成 | ✗ | 默认使用免费 Edge TTS或额外配置 |
-| 风格市场 | ✗ | 待定 |
-
-> **项目不内置任何 API Key。** 用户自行申请并填入 `~/.vidcraft/config.toml`。详见 [CONFIG.md](CONFIG.md)。
-
-## 快速开始
-
-### 前置要求
-
-- [Rust](https://rustup.rs/) 1.80+
-- [FFmpeg](https://ffmpeg.org/) 6.0+
-- Python 3.11+（本地 AI 推理）
-
-### 安装
+**Requirements:** Rust 1.80+, FFmpeg 6+ (`ffmpeg`/`ffprobe` on `PATH`).
 
 ```bash
-# 克隆仓库
-git clone https://github.com/vidcraft/vidcraft.git
+git clone https://github.com/aAriospe304/vidcraft.git
 cd vidcraft
-
-# 编译
 cargo build --release
 
-# 提取风格
-./target/release/vidcraft extract reference_video.mp4 -o my_style.style
+# 1. Extract a style from any reference video
+./target/release/vidcraft extract reference.mp4 -o my_style.style
 
-# 生成视频
-./target/release/vidcraft generate "今天去成都吃了火锅" -s my_style.style -o output.mp4
+# 2. Generate a new video — one sentence + your footage
+./target/release/vidcraft generate "A rainy night walk in Chengdu" \
+    -s my_style.style -o out.mp4 \
+    --materials clip1.mp4 clip2.mp4 --platform douyin --duration 15
 
-# 批量生产
-./target/release/vidcraft batch -s template.style -t texts.txt -o batch_output/
+# 3. Mass-produce from a template style
+./target/release/vidcraft batch -s template.style -t texts.txt -o batch_out/
 
-# 导出 64 个内置博主类型预设 .style
+# 4. Browse the 64 built-in presets / mix two styles
 ./target/release/vidcraft presets --out styles/
-
-# 风格混搭（把 donor 的 color/transitions 字段混入 base）
 ./target/release/vidcraft mix base.style donor.style --fields color,transitions -o mixed.style
 
-# 启动本地 Web UI（浏览器打开 http://127.0.0.1:7765）
+# 5. Local Web UI (opens http://127.0.0.1:7765)
 ./target/release/vidcraft serve
 
-# WASM 插件（wasmtime 沙箱执行）
+# 6. WASM plugin (sandboxed)
 ./target/release/vidcraft plugin install plugins/example-text-suffix/text-suffix.wat
-./target/release/vidcraft plugin run text-suffix '{"hello":1}'
+./target/release/vidcraft plugin run text-suffix '{"hello":1}'   # → {"hello":1} [wasm]
 ```
 
-### 桌面端（Tauri v2）
+<p align="center">
+  <img src="docs/terminal.png" alt="vidcraft CLI" width="760"/>
+</p>
+
+### Desktop app (Tauri v2)
 
 ```bash
 cd desktop/src-tauri
-cargo run --release    # 原生窗口 + 内嵌 Web UI（自动在 7765 启动本地服务）
+cargo run --release     # native window, local server starts automatically on :7765
 ```
 
-生成命令支持 `--materials`（用户素材，可多个）、`--bgm`（背景音乐）、`--duration`（目标时长）、
-`--platform`（6 平台）、`--blogger-type`（博主类型码）。未配置 API Key 时自动降级为离线模式
-（模板分镜 + 占位素材或用户素材）。
+### AI keys (optional)
 
-### 配置 AI API Key
+Everything video-related is local. LLM storyboard planning / LLM style enrichment needs a key:
 
 ```bash
 mkdir -p ~/.vidcraft
-cp config.example.toml ~/.vidcraft/config.toml
-# 编辑 ~/.vidcraft/config.toml，填入你的 API Key
+cp config.example.toml ~/.vidcraft/config.toml   # fill in OpenAI / Claude / DeepSeek / image keys
 ```
 
-## 项目结构
-
-```
-vidcraft/
-├── crates/
-│   ├── vidcraft-core/        # 核心类型、64 类博主、.style 数据结构、配置
-│   ├── vidcraft-style/       # 风格提取引擎（切镜/色调/构图/音频 + LLM 融合）
-│   ├── vidcraft-content/     # 内容生成（分镜+素材策展）
-│   ├── vidcraft-animation/   # 动画引擎（关键帧+9种缓动+29动画预设包）
-│   ├── vidcraft-composer/    # 后期合成（调色+动画叠加+BGM+导出）
-│   ├── vidcraft-template/    # 量产模板引擎（模板提取+关键词触发+批量填空）
-│   ├── vidcraft-market/      # 风格市场 HTTP 客户端
-│   ├── vidcraft-plugins/     # 插件管理（WASM 校验+manifest）
-│   ├── vidcraft-ai-gateway/  # AI API 统一网关（OpenAI/Claude/DeepSeek/Edge TTS）
-│   ├── vidcraft-pipeline/    # 全流程编排器
-│   └── vidcraft-cli/         # CLI 工具
-├── desktop/                  # Tauri v2 桌面端（原生窗口 + 本地 Web UI）
-├── plugins/                  # 官方插件示例（WAT / WASM）
-├── styles/                   # 内置默认 .style 风格库
-├── plugins/                  # 官方插件
-├── docs/                     # 文档
-└── tests/                    # 测试
-```
-
-## 路线图
-
-- [x] Phase 0: 项目骨架 + 核心类型系统（64 类博主 + .style 格式）
-- [x] Phase 1: 风格提取（FFmpeg 解码 + 切镜/色调/构图/音频分析 + LLM 融合）
-- [x] Phase 2: 风格复刻（分镜 + 素材 + 动画时间轴 + 合成 + 6 平台导出）
-- [x] Phase 3: 量产模式（模板提取 + 批量填空）+ 风格市场客户端 + 插件管理
-- [x] Phase 3.5: wasmtime 插件沙箱执行（fuel 限制 + 内存限制 + 零 import）
-- [x] Phase 4: Web UI（`vidcraft serve`）+ Tauri v2 桌面端 + 中英双语 UI
-- [ ] Phase 4 其余: 移动端（Tauri Mobile）+ 完整 i18n 覆盖
-
-## 贡献
-
-欢迎贡献！详见 [CONTRIBUTING.md](docs/CONTRIBUTING.md)。
-
-## 协议
-
-Apache License 2.0 © VidCraft Contributors
+See [CONFIG.md](CONFIG.md). **No API keys are bundled, and no keys are required to run the offline pipeline.**
 
 ---
 
-**VidCraft = 任意视频的风格提取器 + 一句话成片的自动生成引擎。**
+## How it works
+
+```mermaid
+flowchart LR
+    V[Reference video] --> S[Style extraction<br/>cuts · color · composition · audio]
+    S --> P[.style profile]
+    T[One sentence] --> SB[Storyboard planner<br/>LLM or offline fallback]
+    SB --> M[Material curator<br/>user clips / AI images / placeholders]
+    P --> A[Animation timeline<br/>presets + easing]
+    M --> C[Composer<br/>grade · trim · transitions · overlay]
+    A --> C
+    C --> R[Quality review<br/>style similarity, ≤3 rework rounds]
+    R --> O[Export<br/>Douyin / Bilibili / YouTube ...]
+```
+
+Crates: `core` (types, 64 blogger types, config) · `style` (extraction) · `content`
+(storyboard, materials) · `animation` (timeline, easing, presets) · `composer`
+(grade/trim/xfade/overlay/export) · `template` (mass production) · `market`
+(client) · `plugins` (wasmtime sandbox) · `ai-gateway` (OpenAI/Claude/DeepSeek/Edge
+TTS) · `pipeline` (orchestrator) · `cli` (CLI + web server).
+
+### The `.style` file
+
+A small, portable, human-readable JSON profile — share it, version it, diff it, ship it
+in a PR:
+
+```json
+{
+  "style_name": "Immersive cooking · warm kitchen",
+  "rhythm":       { "avg_shot_duration_sec": 3.5, "rhythm_pattern": "Narrative", "cut_frequency_per_min": 18.0 },
+  "color":        { "temperature": "Warm", "temperature_value": 0.6, "saturation": 0.58, "contrast": 0.5 },
+  "transitions":  { "distribution": { "cut": 0.7, "dissolve": 0.3 }, "average_duration_sec": 0.4 },
+  "typography":   { "style_category": "Minimal", "entrance_animation": "slide" },
+  "audio":        { "bgm": { "present": false }, "ambient_level": 1.0 },
+  "template":     { "is_template_based": true, "confidence": 0.7 },
+  "blogger_type": { "primary": "C1ImmersiveCooking", "confidence": 0.92 }
+}
+```
+
+Full schema: [docs/style-spec.md](docs/style-spec.md).
+
+---
+
+## Offline vs online
+
+| Capability | Offline | Needs API key |
+|---|:--:|:--:|
+| Video decode / encode / trim (FFmpeg) | ✅ | |
+| Cut detection · color · composition · audio (BPM, voiceover, BGM) | ✅ | |
+| Animation overlay · grading · transitions · export | ✅ | |
+| Template extraction · batch fill · style mixing | ✅ | |
+| Storyboard planning (template fallback vs LLM) | ✅ fallback | ✅ richer |
+| Mood / blogger-type inference | | ✅ |
+| AI image generation for missing shots | placeholder | ✅ |
+| TTS (Edge TTS is free) | ✅ Edge TTS | ✅ others |
+| Style marketplace (client ships; server TBD) | | 🚧 TBD |
+
+---
+
+## 64 blogger types
+
+| Category | Types | Examples |
+|---|---:|---|
+| A · Daily life | 8 | daily vlog, solo living, commute, pet daily |
+| B · Scenery & travel | 8 | drone landscape, city walk, island slow life |
+| C · Life skills | 8 | immersive cooking, DIY, coffee/tea, fitness |
+| D · Creative visual | 6 | timelapse, slow motion, miniatures, light art |
+| E · Zero-expression | 5 | white noise, POV commute, cloud study |
+| F · Niche vertical | 8 | vintage restoration, construction, farm work |
+| G · Emerging platform | 6 | stream highlights, game scenery, marble runs |
+| H · Unthemed random | 4 | random fragments, long-term records |
+| I · Mass-production templates | 11 | gossip, sports score, finance ticker, product review |
+
+Each type has a default `.style` (see [`styles/`](styles)) and an animation pack
+(`crates/vidcraft-animation/src/presets.rs`).
+
+---
+
+## WASM plugins
+
+Plugins are plain core-wasm modules (no WASI, no imports) executed in a wasmtime
+sandbox: 10M fuel per call, 64 MB memory cap, no filesystem or network access.
+
+```
+exports: memory · vidcraft_alloc(i32)->i32 · vidcraft_process(i32,i32)->i64
+```
+
+Install a `.wat` (compiled automatically) or `.wasm`, then run it:
+
+```bash
+vidcraft plugin install plugins/example-text-suffix/text-suffix.wat
+vidcraft plugin run text-suffix '{"foo":1}'
+```
+
+See [docs/plugin-sdk.md](docs/plugin-sdk.md).
+
+---
+
+## Comparison
+
+| | VidCraft | CapCut templates | Runway / Gen-3 | FFmpeg scripts |
+|---|---|---|---|---|
+| Learns style from **your** reference video | ✅ | ❌ fixed templates | ❌ prompt-only | ❌ |
+| Portable, diffable style format | ✅ `.style` | ❌ | ❌ | ❌ |
+| Fully offline pipeline | ✅ | partial | ❌ cloud | ✅ |
+| One-sentence → edited video | ✅ | manual | ✅ (raw gen) | ❌ |
+| Mass production from templates | ✅ | limited | ❌ | manual |
+| Plugin sandbox | ✅ wasmtime | ❌ | ❌ | ❌ |
+| Open source | ✅ Apache-2.0 | ❌ | ❌ | ✅ |
+
+---
+
+## Roadmap
+
+- [x] Core types · 64 blogger types · `.style` schema
+- [x] Style extraction (cuts, color, composition, audio) + optional LLM fusion
+- [x] Generation: storyboard → materials → animation → compose → review loop
+- [x] Mass production (template extraction + batch fill) · style market client · style mixing
+- [x] wasmtime plugin sandbox
+- [x] Web UI (`vidcraft serve`) · Tauri v2 desktop · zh/en UI
+- [x] CI (Windows/macOS/Linux) · release binaries
+- [ ] Deeper offline analysis: camera movement (optical flow), OCR typography, branding
+- [ ] Hosted style market server (TBD) · mobile builds · full i18n
+
+---
+
+## Contributing
+
+Issues and PRs are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) and
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Good first issues are labelled
+[`good first issue`](https://github.com/aAriospe304/vidcraft/labels/good%20first%20issue).
+Security reports: see [SECURITY.md](SECURITY.md).
+
+If VidCraft is useful to you, a ⭐ helps others find it.
+
+---
+
+## License
+
+Apache License 2.0 © VidCraft Contributors. See [LICENSE](LICENSE).
+
+<p align="center">
+  <a href="https://star-history.com/#aAriospe304/vidcraft&Date">
+    <img alt="Star history" src="https://api.star-history.com/svg?repos=aAriospe304/vidcraft&type=Date" width="600">
+  </a>
+</p>

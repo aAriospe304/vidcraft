@@ -1,0 +1,48 @@
+name: Bug report
+description: Something does not work as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please include real command output — no paraphrasing.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you run, what did you expect, what happened instead?
+      placeholder: |
+        $ vidcraft generate "..." -s style.style
+        expected: out.mp4 created
+        got: error ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Full logs / stderr
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: VidCraft version
+      placeholder: "v0.1.0 / git commit"
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "Windows 11 / macOS 14 / Ubuntu 22.04 · Rust 1.8x · FFmpeg 6.x"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Pipeline mode
+      options:
+        - Offline (no API key)
+        - With LLM key
+        - Not sure

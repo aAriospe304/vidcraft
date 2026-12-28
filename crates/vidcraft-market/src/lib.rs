@@ -45,52 +45,88 @@ impl MarketClient {
         limit: u32,
     ) -> Result<Vec<StyleListing>, MarketError> {
         let url = format!("{}/styles", self.api_base_url.trim_end_matches('/'));
-        let mut req = self.http.get(&url)
+        let mut req = self
+            .http
+            .get(&url)
             .query(&[("q", query), ("limit", &limit.to_string())]);
         if let Some(bt) = blogger_type {
             req = req.query(&[("blogger_type", bt)]);
         }
-        let resp = req.send().await.map_err(|e| MarketError::Network(e.to_string()))?;
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| MarketError::Network(e.to_string()))?;
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(vec![]);
         }
         if !resp.status().is_success() {
-            return Err(MarketError::Network(format!("market returned {}", resp.status())));
+            return Err(MarketError::Network(format!(
+                "market returned {}",
+                resp.status()
+            )));
         }
-        resp.json::<Vec<StyleListing>>().await
+        resp.json::<Vec<StyleListing>>()
+            .await
             .map_err(|e| MarketError::Network(format!("bad response: {}", e)))
     }
 
     /// Download a .style file by ID.
     pub async fn download(&self, style_id: &str) -> Result<StyleProfile, MarketError> {
-        let url = format!("{}/styles/{}", self.api_base_url.trim_end_matches('/'), style_id);
-        let resp = self.http.get(&url).send().await
+        let url = format!(
+            "{}/styles/{}",
+            self.api_base_url.trim_end_matches('/'),
+            style_id
+        );
+        let resp = self
+            .http
+            .get(&url)
+            .send()
+            .await
             .map_err(|e| MarketError::Network(e.to_string()))?;
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
             return Err(MarketError::NotFound(style_id.into()));
         }
         if !resp.status().is_success() {
-            return Err(MarketError::Network(format!("market returned {}", resp.status())));
+            return Err(MarketError::Network(format!(
+                "market returned {}",
+                resp.status()
+            )));
         }
-        let json = resp.text().await.map_err(|e| MarketError::Network(e.to_string()))?;
-        StyleProfile::from_json(&json).map_err(|e| MarketError::Network(format!("invalid style: {}", e)))
+        let json = resp
+            .text()
+            .await
+            .map_err(|e| MarketError::Network(e.to_string()))?;
+        StyleProfile::from_json(&json)
+            .map_err(|e| MarketError::Network(format!("invalid style: {}", e)))
     }
 
     /// Upload a new .style to the market.
     pub async fn upload(&self, profile: &StyleProfile) -> Result<String, MarketError> {
         let url = format!("{}/styles", self.api_base_url.trim_end_matches('/'));
-        let body = profile.to_json().map_err(|e| MarketError::Network(e.to_string()))?;
-        let resp = self.http.post(&url)
+        let body = profile
+            .to_json()
+            .map_err(|e| MarketError::Network(e.to_string()))?;
+        let resp = self
+            .http
+            .post(&url)
             .header("Content-Type", "application/json")
             .body(body)
-            .send().await
+            .send()
+            .await
             .map_err(|e| MarketError::Network(e.to_string()))?;
         if !resp.status().is_success() {
-            return Err(MarketError::Network(format!("market returned {}", resp.status())));
+            return Err(MarketError::Network(format!(
+                "market returned {}",
+                resp.status()
+            )));
         }
         #[derive(serde::Deserialize)]
-        struct UploadResp { style_id: String }
-        let parsed: UploadResp = resp.json().await
+        struct UploadResp {
+            style_id: String,
+        }
+        let parsed: UploadResp = resp
+            .json()
+            .await
             .map_err(|e| MarketError::Network(format!("bad response: {}", e)))?;
         Ok(parsed.style_id)
     }

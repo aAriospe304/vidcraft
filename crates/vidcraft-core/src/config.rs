@@ -54,8 +54,12 @@ pub struct LlmProvider {
     pub base_url: Option<String>,
 }
 
-fn default_llm_provider() -> String { "openai".into() }
-fn default_llm_model() -> String { "gpt-4o".into() }
+fn default_llm_provider() -> String {
+    "openai".into()
+}
+fn default_llm_model() -> String {
+    "gpt-4o".into()
+}
 
 impl Default for LlmProvider {
     fn default() -> Self {
@@ -80,8 +84,12 @@ pub struct ImageProvider {
     pub base_url: Option<String>,
 }
 
-fn default_image_provider() -> String { "openai".into() }
-fn default_image_model() -> String { "dall-e-3".into() }
+fn default_image_provider() -> String {
+    "openai".into()
+}
+fn default_image_model() -> String {
+    "dall-e-3".into()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct VideoProvider {
@@ -93,8 +101,12 @@ pub struct VideoProvider {
     pub model: String,
 }
 
-fn default_video_provider() -> String { "runway".into() }
-fn default_video_model() -> String { "gen-3".into() }
+fn default_video_provider() -> String {
+    "runway".into()
+}
+fn default_video_model() -> String {
+    "gen-3".into()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct TtsProvider {
@@ -107,7 +119,9 @@ pub struct TtsProvider {
     pub voice: Option<String>,
 }
 
-fn default_tts_provider() -> String { "edge".into() }
+fn default_tts_provider() -> String {
+    "edge".into()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -122,9 +136,15 @@ pub struct AppConfig {
     pub max_concurrency: usize,
 }
 
-fn default_output_dir() -> String { "./output".into() }
-fn default_lang() -> String { "zh-CN".into() }
-fn default_concurrency() -> usize { 4 }
+fn default_output_dir() -> String {
+    "./output".into()
+}
+fn default_lang() -> String {
+    "zh-CN".into()
+}
+fn default_concurrency() -> usize {
+    4
+}
 
 impl Default for AppConfig {
     fn default() -> Self {
@@ -149,9 +169,15 @@ pub struct ExportConfig {
     pub bitrate_mbps: f64,
 }
 
-fn default_export_platform() -> String { "douyin".into() }
-fn default_codec() -> String { "h264".into() }
-fn default_bitrate() -> f64 { 6.0 }
+fn default_export_platform() -> String {
+    "douyin".into()
+}
+fn default_codec() -> String {
+    "h264".into()
+}
+fn default_bitrate() -> f64 {
+    6.0
+}
 
 impl Default for ExportConfig {
     fn default() -> Self {
@@ -176,7 +202,9 @@ impl VidCraftConfig {
             std::path::PathBuf::from(p)
         } else {
             let config_dir = dirs::home_dir()
-                .ok_or_else(|| crate::VidCraftError::Config("Cannot determine home directory".into()))?
+                .ok_or_else(|| {
+                    crate::VidCraftError::Config("Cannot determine home directory".into())
+                })?
                 .join(".vidcraft");
             config_dir.join("config.toml")
         };

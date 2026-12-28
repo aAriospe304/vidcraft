@@ -34,8 +34,7 @@ pub fn analyze_audio(video_path: &Path, temp_dir: &Path) -> Result<AudioAnalysis
         .map_err(|e| AudioError::ExtractionFailed(e.to_string()))?;
 
     // Read WAV file
-    let wav_data = std::fs::read(&wav_path)
-        .map_err(|e| AudioError::Io(e.to_string()))?;
+    let wav_data = std::fs::read(&wav_path).map_err(|e| AudioError::Io(e.to_string()))?;
 
     // Parse WAV header
     let (sample_rate, samples) = parse_wav(&wav_data)?;
@@ -110,7 +109,9 @@ fn parse_wav(data: &[u8]) -> Result<(u32, Vec<f64>), AudioError> {
     // Convert 16-bit PCM samples to f64 in [-1, 1]
     let sample_count = (data_size / 2).min((data.len() - data_offset) / 2);
     let samples: Vec<f64> = data[data_offset..data_offset + sample_count * 2]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|chunk| {
             let val = i16::from_le_bytes([chunk[0], chunk[1]]);
             val as f64 / 32768.0
@@ -171,7 +172,7 @@ fn detect_bpm(samples: &[f64], sample_rate: u32) -> Option<f64> {
 
     // Autocorrelation for BPM detection
     let min_lag = (60.0 / 200.0 * (sample_rate as f64 / hop as f64)) as usize; // 200 BPM
-    let max_lag = (60.0 / 50.0 * (sample_rate as f64 / hop as f64)) as usize;  // 50 BPM
+    let max_lag = (60.0 / 50.0 * (sample_rate as f64 / hop as f64)) as usize; // 50 BPM
     let max_lag = max_lag.min(onsets.len() / 2);
 
     if min_lag >= max_lag || max_lag == 0 {
@@ -203,10 +204,7 @@ fn detect_bpm(samples: &[f64], sample_rate: u32) -> Option<f64> {
 ///
 /// Voiceover has distinct spectral characteristics (formants, pitch range)
 /// compared to music. Simplified approach: analyze energy variation.
-fn detect_audio_content(
-    samples: &[f64],
-    sample_rate: u32,
-) -> (bool, bool, Option<f64>, bool) {
+fn detect_audio_content(samples: &[f64], sample_rate: u32) -> (bool, bool, Option<f64>, bool) {
     let window_10ms = (sample_rate as f64 * 0.01) as usize;
     let n_windows = samples.len() / window_10ms;
 
@@ -231,9 +229,8 @@ fn detect_audio_content(
 
     // Voiceover: energy is concentrated in bursts with silence gaps
     // BGM: energy is more continuous
-    let high_energy_ratio = energies.iter()
-        .filter(|&&e| e > mean_energy * 1.5)
-        .count() as f64 / energies.len() as f64;
+    let high_energy_ratio =
+        energies.iter().filter(|&&e| e > mean_energy * 1.5).count() as f64 / energies.len() as f64;
 
     let has_voiceover = high_energy_ratio > 0.05 && high_energy_ratio < 0.40;
     let has_bgm = mean_energy > 0.001 && (high_energy_ratio > 0.40 || mean_energy > 0.005);
@@ -271,15 +268,15 @@ fn classify_genre(bpm: Option<f64>, energy: f64) -> Vec<String> {
     if bpm < 60.0 {
         genres.push("ambient".into());
     }
-    if bpm >= 60.0 && bpm < 90.0 {
+    if (60.0..90.0).contains(&bpm) {
         genres.push("lofi".into());
         genres.push("jazz_hop".into());
     }
-    if bpm >= 90.0 && bpm < 120.0 {
+    if (90.0..120.0).contains(&bpm) {
         genres.push("indie_pop".into());
         genres.push("acoustic".into());
     }
-    if bpm >= 120.0 && bpm < 140.0 {
+    if (120.0..140.0).contains(&bpm) {
         genres.push("pop".into());
         genres.push("electronic".into());
     }
@@ -299,7 +296,9 @@ fn classify_genre(bpm: Option<f64>, energy: f64) -> Vec<String> {
 
 /// Compute RMS energy of audio samples.
 fn compute_rms_energy(samples: &[f64]) -> f64 {
-    if samples.is_empty() { return 0.0; }
+    if samples.is_empty() {
+        return 0.0;
+    }
     let sum_sq: f64 = samples.iter().map(|s| s * s).sum();
     (sum_sq / samples.len() as f64).sqrt()
 }

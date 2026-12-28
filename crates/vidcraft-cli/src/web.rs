@@ -3,9 +3,9 @@
 //! Minimal HTTP/1.1 server on tokio: serves the single-page UI and a small
 //! JSON API (styles list / extract / generate). Binds to 127.0.0.1 only.
 
+use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use serde::{Deserialize, Serialize};
 use vidcraft_core::VidCraftConfig;
 
 const WEB_UI: &str = include_str!("web_ui.html");
@@ -34,21 +34,30 @@ async fn read_request(stream: &mut TcpStream) -> std::io::Result<(String, String
     // read until end of headers
     loop {
         let n = stream.read(&mut buf).await?;
-        if n == 0 { break; }
+        if n == 0 {
+            break;
+        }
         raw.extend_from_slice(&buf[..n]);
         if let Some(pos) = find_headers_end(&raw) {
             let head = String::from_utf8_lossy(&raw[..pos]).to_string();
             let mut body = raw[pos + 4..].to_vec();
             // content-length
-            let content_len: usize = head.lines().find_map(|l| {
-                let lower = l.to_lowercase();
-                if let Some(v) = lower.strip_prefix("content-length:") {
-                    v.trim().parse().ok()
-                } else { None }
-            }).unwrap_or(0);
+            let content_len: usize = head
+                .lines()
+                .find_map(|l| {
+                    let lower = l.to_lowercase();
+                    if let Some(v) = lower.strip_prefix("content-length:") {
+                        v.trim().parse().ok()
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(0);
             while body.len() < content_len {
                 let n = stream.read(&mut buf).await?;
-                if n == 0 { break; }
+                if n == 0 {
+                    break;
+                }
                 body.extend_from_slice(&buf[..n]);
             }
             let body_str = String::from_utf8_lossy(&body).to_string();
@@ -62,10 +71,18 @@ fn find_headers_end(data: &[u8]) -> Option<usize> {
     data.windows(4).position(|w| w == b"\r\n\r\n")
 }
 
-async fn write_response(stream: &mut TcpStream, status: u16, ctype: &str, body: &str) -> std::io::Result<()> {
+async fn write_response(
+    stream: &mut TcpStream,
+    status: u16,
+    ctype: &str,
+    body: &str,
+) -> std::io::Result<()> {
     let resp = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n",
-        status, status_text(status), ctype, body.as_bytes().len()
+        status,
+        status_text(status),
+        ctype,
+        body.len()
     );
     stream.write_all(resp.as_bytes()).await?;
     stream.write_all(body.as_bytes()).await?;
@@ -84,11 +101,17 @@ fn status_text(status: u16) -> &'static str {
 }
 
 fn json_ok<T: Serialize>(value: &T) -> (u16, String) {
-    (200, serde_json::to_string(value).unwrap_or_else(|_| "{\"ok\":true}".into()))
+    (
+        200,
+        serde_json::to_string(value).unwrap_or_else(|_| "{\"ok\":true}".into()),
+    )
 }
 
 fn json_err(status: u16, msg: &str) -> (u16, String) {
-    (status, serde_json::to_string(&serde_json::json!({ "ok": false, "error": msg })).unwrap())
+    (
+        status,
+        serde_json::to_string(&serde_json::json!({ "ok": false, "error": msg })).unwrap(),
+    )
 }
 
 async fn handle(mut stream: TcpStream, config: VidCraftConfig) -> anyhow::Result<()> {
@@ -120,30 +143,51 @@ async fn handle(mut stream: TcpStream, config: VidCraftConfig) -> anyhow::Result
     };
 
     // For HTML, replace the placeholder with the real page
-    let body_out = if resp == "__HTML__" { WEB_UI.to_string() } else { resp };
+    let body_out = if resp == "__HTML__" {
+        WEB_UI.to_string()
+    } else {
+        resp
+    };
     write_response(&mut stream, status, ctype, &body_out).await?;
     Ok(())
 }
 
 async fn list_styles() -> (u16, String) {
     #[derive(Serialize)]
-    struct StyleInfo { file: String, name: String, blogger_type: String }
+    struct StyleInfo {
+        file: String,
+        name: String,
+        blogger_type: String,
+    }
 
     let mut styles = Vec::new();
     if let Ok(rd) = std::fs::read_dir("styles") {
         for entry in rd.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("style") { continue; }
-            let file = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+            if path.extension().and_then(|e| e.to_str()) != Some("style") {
+                continue;
+            }
+            let file = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
             let mut name = file.clone();
             let mut bt = String::new();
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
-                    name = v["style_name"].as_str().unwrap_or(&file).to_string();
-                    bt = v["blogger_type"]["primary"].as_str().unwrap_or("").to_string();
-                }
+            if let Ok(text) = std::fs::read_to_string(&path)
+                && let Ok(v) = serde_json::from_str::<serde_json::Value>(&text)
+            {
+                name = v["style_name"].as_str().unwrap_or(&file).to_string();
+                bt = v["blogger_type"]["primary"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
             }
-            styles.push(StyleInfo { file, name, blogger_type: bt });
+            styles.push(StyleInfo {
+                file,
+                name,
+                blogger_type: bt,
+            });
         }
     }
     styles.sort_by(|a, b| a.file.cmp(&b.file));
@@ -160,8 +204,12 @@ struct ExtractReq {
     depth: String,
 }
 
-fn default_out_style() -> String { "output.style".into() }
-fn default_depth() -> String { "full".into() }
+fn default_out_style() -> String {
+    "output.style".into()
+}
+fn default_depth() -> String {
+    "full".into()
+}
 
 async fn handle_extract(config: &VidCraftConfig, body: &str) -> (u16, String) {
     let req: ExtractReq = match serde_json::from_str(body) {
@@ -177,12 +225,18 @@ async fn handle_extract(config: &VidCraftConfig, body: &str) -> (u16, String) {
         _ => vidcraft_style::ExtractionDepth::Full,
     };
     let gateway = vidcraft_ai_gateway::AiGateway::new(config.ai.clone());
-    match vidcraft_style::StyleAnalyzer::new().extract(vidcraft_style::StyleExtractionConfig {
-        video_path: req.video.clone(),
-        user_hint: None,
-        extraction_depth: depth,
-        keyframe_count: 30,
-    }, Some(&gateway)).await {
+    match vidcraft_style::StyleAnalyzer::new()
+        .extract(
+            vidcraft_style::StyleExtractionConfig {
+                video_path: req.video.clone(),
+                user_hint: None,
+                extraction_depth: depth,
+                keyframe_count: 30,
+            },
+            Some(&gateway),
+        )
+        .await
+    {
         Ok(profile) => {
             let json = match profile.to_json() {
                 Ok(j) => j,
@@ -220,7 +274,9 @@ struct GenerateReq {
     bgm: Option<String>,
 }
 
-fn default_out_video() -> String { "output.mp4".into() }
+fn default_out_video() -> String {
+    "output.mp4".into()
+}
 
 async fn handle_generate(config: &VidCraftConfig, body: &str) -> (u16, String) {
     let req: GenerateReq = match serde_json::from_str(body) {

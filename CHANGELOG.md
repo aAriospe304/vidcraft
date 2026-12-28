@@ -1,0 +1,36 @@
+# Changelog
+
+All notable changes to this project are documented here.
+Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · SemVer.
+
+## [Unreleased]
+
+## [0.1.0] – 2026-12-28
+
+First public release.
+
+### Added
+- `.style` style profile (12 dimensions, 5–50 KB JSON) with schema docs.
+- Style extraction: cut detection (HSV histogram), color analysis (k-means + temperature),
+  composition, audio (BPM autocorrelation, voiceover/BGM heuristics), optional LLM fusion.
+- 64 blogger types in 9 categories, each with a default preset (`styles/`).
+- 29 animation preset packs mapped to all 64 blogger types; 9 easing functions.
+- Generation pipeline: storyboard (LLM or offline fallback) → materials → animation timeline
+  → grade/trim/transition/overlay → export, with a similarity-based review loop (≤3 rounds).
+- Mass production: template extraction, keyword→animation triggers, batch fill.
+- Style mixing (`vidcraft mix`), 6 export targets (Douyin/Bilibili/Xiaohongshu/WeChat/YouTube/Instagram).
+- AI gateway: OpenAI-compatible chat, Anthropic, DeepSeek, Edge TTS, image generation.
+- WASM plugin system with wasmtime sandbox (fuel metering, 64 MB memory cap, zero imports).
+- Local Web UI (`vidcraft serve`) with zh/en toggle; Tauri v2 desktop app in `desktop/`.
+- CLI: `extract`, `generate`, `batch`, `presets`, `mix`, `serve`, `market`, `plugin`.
+
+### Fixed
+- Material curator round-robin (every shot previously got the first material).
+- Animation cue timestamps are now offset by cumulative shot duration.
+- Clips are normalized and trimmed/looped to storyboard shot durations.
+- Crossfade transitions keep audio in sync (`acrossfade`, video = audio length).
+- drawtext on Windows without fontconfig (auto font detection).
+- Blogger type count inconsistency (54 → 64) across code, docs and tests.
+
+### Security
+- Plugins cannot access the filesystem or network (no imports provided).

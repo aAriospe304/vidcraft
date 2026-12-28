@@ -17,8 +17,8 @@ pub mod composition;
 pub mod cut_detect;
 pub mod video;
 
-use vidcraft_core::style::*;
 use std::path::{Path, PathBuf};
+use vidcraft_core::style::*;
 
 /// The style analyzer engine.
 pub struct StyleAnalyzer {
@@ -46,6 +46,12 @@ pub enum ExtractionDepth {
     VisualOnly,
     /// Template-only: template structure detection.
     TemplateOnly,
+}
+
+impl Default for StyleAnalyzer {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl StyleAnalyzer {
@@ -91,32 +97,38 @@ impl StyleAnalyzer {
             .map_err(|e| StyleError::VideoProcessing(e.to_string()))?;
 
         let keyframe_dir = self.temp_dir.join("keyframes");
-        let frame_paths = video::extract_keyframes(
-            video_path,
-            config.keyframe_count,
-            &keyframe_dir,
-        ).map_err(|e| StyleError::VideoProcessing(e.to_string()))?;
+        let frame_paths =
+            video::extract_keyframes(video_path, config.keyframe_count, &keyframe_dir)
+                .map_err(|e| StyleError::VideoProcessing(e.to_string()))?;
 
         let mut profile = StyleProfile::new(&config.video_path);
         profile.source_video_duration_sec = Some(video_info.duration_sec);
 
         // ── Step 2: Cut detection (offline) ──
         if config.extraction_depth != ExtractionDepth::TemplateOnly {
-            let cut_sample_interval = (video_info.duration_sec / 60.0).max(0.2).min(2.0);
+            let cut_sample_interval = (video_info.duration_sec / 60.0).clamp(0.2, 2.0);
 
             match cut_detect::detect_cuts(video_path, cut_sample_interval) {
                 Ok(cut_analysis) => {
                     profile.rhythm = RhythmProfile {
                         avg_shot_duration_sec: cut_analysis.avg_shot_duration_sec,
                         shot_duration_distribution: ShotDurationBuckets {
-                            lt_1s: cut_analysis.cuts.iter().filter(|c| {
-                                // Approximate: cuts close together indicate short shots
-                                c.timestamp_sec < 1.0
-                            }).count() as f64 / cut_analysis.cuts.len().max(1) as f64,
+                            lt_1s: cut_analysis
+                                .cuts
+                                .iter()
+                                .filter(|c| {
+                                    // Approximate: cuts close together indicate short shots
+                                    c.timestamp_sec < 1.0
+                                })
+                                .count() as f64
+                                / cut_analysis.cuts.len().max(1) as f64,
                             ..Default::default()
                         },
                         cut_frequency_per_min: cut_analysis.cut_frequency_per_min,
-                        rhythm_pattern: classify_rhythm(cut_analysis.avg_shot_duration_sec, cut_analysis.cut_frequency_per_min),
+                        rhythm_pattern: classify_rhythm(
+                            cut_analysis.avg_shot_duration_sec,
+                            cut_analysis.cut_frequency_per_min,
+                        ),
                         intro_duration_sec: 0.0,
                         outro_duration_sec: 0.0,
                         confidence: 0.85,
@@ -124,10 +136,14 @@ impl StyleAnalyzer {
 
                     // Populate transition distribution
                     let total = cut_analysis.cuts.len().max(1) as f64;
-                    let hard_cuts = cut_analysis.cuts.iter()
+                    let hard_cuts = cut_analysis
+                        .cuts
+                        .iter()
                         .filter(|c| c.transition_type == cut_detect::TransitionType::HardCut)
                         .count() as f64;
-                    let dissolves = cut_analysis.cuts.iter()
+                    let dissolves = cut_analysis
+                        .cuts
+                        .iter()
                         .filter(|c| c.transition_type == cut_detect::TransitionType::Dissolve)
                         .count() as f64;
 
@@ -136,7 +152,11 @@ impl StyleAnalyzer {
                         dissolve: dissolves / total,
                         ..Default::default()
                     };
-                    profile.transitions.dominant = if hard_cuts > dissolves { "cut".into() } else { "dissolve".into() };
+                    profile.transitions.dominant = if hard_cuts > dissolves {
+                        "cut".into()
+                    } else {
+                        "dissolve".into()
+                    };
                     profile.transitions.confidence = 0.80;
                 }
                 Err(e) => {
@@ -202,8 +222,11 @@ impl StyleAnalyzer {
                     };
 
                     // Update camera shot type distribution based on composition
-                    if comp.subject_x_center > 0.45 && comp.subject_x_center < 0.55
-                        && comp.subject_y_center > 0.30 && comp.subject_y_center < 0.60 {
+                    if comp.subject_x_center > 0.45
+                        && comp.subject_x_center < 0.55
+                        && comp.subject_y_center > 0.30
+                        && comp.subject_y_center < 0.60
+                    {
                         profile.camera.shot_type_distribution.medium += 0.3;
                     }
                     profile.camera.shot_type_distribution.wide += 0.2;
@@ -258,22 +281,27 @@ impl StyleAnalyzer {
         profile.template.is_template_based = is_template;
 
         // ── Step 7: LLM fusion (online) ──
-        if config.extraction_depth == ExtractionDepth::Full {
-            if let Some(gateway) = llm_gateway {
-                if gateway.llm_available() {
-                    match self.llm_fusion(gateway, &profile, &config).await {
-                        Ok(enriched) => {
-                            profile = enriched;
-                            tracing::info!("LLM fusion complete, overall confidence: {:.2}", profile.meta.overall_confidence);
-                        }
-                        Err(e) => {
-                            tracing::warn!("LLM fusion skipped: {}", e);
-                            profile.messages.push(format!("LLM fusion not available: {}", e));
-                        }
+        if config.extraction_depth == ExtractionDepth::Full
+            && let Some(gateway) = llm_gateway
+        {
+            if gateway.llm_available() {
+                match self.llm_fusion(gateway, &profile, &config).await {
+                    Ok(enriched) => {
+                        profile = enriched;
+                        tracing::info!(
+                            "LLM fusion complete, overall confidence: {:.2}",
+                            profile.meta.overall_confidence
+                        );
                     }
-                } else {
-                    tracing::info!("LLM not configured, skipping fusion step");
+                    Err(e) => {
+                        tracing::warn!("LLM fusion skipped: {}", e);
+                        profile
+                            .messages
+                            .push(format!("LLM fusion not available: {}", e));
+                    }
                 }
+            } else {
+                tracing::info!("LLM not configured, skipping fusion step");
             }
         }
 
@@ -283,8 +311,11 @@ impl StyleAnalyzer {
         profile.meta.extraction_model_version = "vidcraft-style-v1".into();
         profile.meta.overall_confidence = compute_overall_confidence(&profile);
         profile.meta.editable_params = vec![
-            "saturation".into(), "contrast".into(), "brightness".into(),
-            "bgm_volume".into(), "text_density".into(),
+            "saturation".into(),
+            "contrast".into(),
+            "brightness".into(),
+            "bgm_volume".into(),
+            "text_density".into(),
         ];
         profile.meta.locked_params = vec!["rhythm_pattern".into(), "aspect_ratio".into()];
 
@@ -318,13 +349,17 @@ impl StyleAnalyzer {
             max_tokens: 4000,
         };
 
-        let response = gateway.chat_json::<StyleFusionResponse>(request).await
+        let response = gateway
+            .chat_json::<StyleFusionResponse>(request)
+            .await
             .map_err(|e| StyleError::LlmFailed(e.to_string()))?;
 
         let mut enriched = profile.clone();
 
         // Apply LLM enrichments
-        enriched.blogger_type.primary = response.blogger_type.unwrap_or_else(|| "A1DailyVlog".into());
+        enriched.blogger_type.primary = response
+            .blogger_type
+            .unwrap_or_else(|| "A1DailyVlog".into());
         enriched.blogger_type.confidence = response.blogger_confidence.unwrap_or(0.7);
 
         if let Some(lut) = response.lut_description {
@@ -339,11 +374,14 @@ impl StyleAnalyzer {
             enriched.mood.energy_level = energy;
         }
         if let Some(curve) = response.mood_curve {
-            enriched.mood.curve = curve.iter().map(|p| MoodPoint {
-                time_pct: p.time_pct,
-                mood: p.mood.clone(),
-                intensity: p.intensity,
-            }).collect();
+            enriched.mood.curve = curve
+                .iter()
+                .map(|p| MoodPoint {
+                    time_pct: p.time_pct,
+                    mood: p.mood.clone(),
+                    intensity: p.intensity,
+                })
+                .collect();
         }
 
         if let Some(editable) = response.editable_params {
@@ -427,5 +465,4 @@ pub enum StyleError {
 
     #[error("LLM fusion failed: {0}")]
     LlmFailed(String),
-
 }

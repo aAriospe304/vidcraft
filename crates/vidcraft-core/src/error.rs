@@ -18,7 +18,9 @@ pub enum VidCraftError {
     Yaml(#[from] serde_yaml::Error),
 
     /// A required AI API key is not configured.
-    #[error("AI API key not configured for provider '{provider}'. Set it in ~/.vidcraft/config.toml")]
+    #[error(
+        "AI API key not configured for provider '{provider}'. Set it in ~/.vidcraft/config.toml"
+    )]
     ApiKeyMissing { provider: String },
 
     /// An AI API call failed.

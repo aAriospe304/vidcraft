@@ -9,8 +9,8 @@
 //! 3. animation overlay (drawtext with keyframe enable windows)
 //! 4. re-encode to platform spec + optional BGM mix (volume from style)
 
-use vidcraft_core::style::StyleProfile;
 use std::path::{Path, PathBuf};
+use vidcraft_core::style::StyleProfile;
 
 /// The post-production composer.
 pub struct Composer {
@@ -38,6 +38,7 @@ pub enum ExportPlatform {
 }
 
 impl ExportPlatform {
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Option<Self> {
         match s.to_lowercase().as_str() {
             "douyin" | "抖音" => Some(Self::Douyin),
@@ -52,12 +53,48 @@ impl ExportPlatform {
 
     pub fn default_config(&self) -> ExportConfig {
         match self {
-            Self::Douyin => ExportConfig { platform: self.clone(), width: 1080, height: 1920, bitrate_mbps: 6.0, codec: "h264".into() },
-            Self::Bilibili => ExportConfig { platform: self.clone(), width: 1920, height: 1080, bitrate_mbps: 10.0, codec: "h265".into() },
-            Self::Xiaohongshu => ExportConfig { platform: self.clone(), width: 1080, height: 1440, bitrate_mbps: 4.0, codec: "h264".into() },
-            Self::WechatVideo => ExportConfig { platform: self.clone(), width: 1080, height: 1080, bitrate_mbps: 5.0, codec: "h264".into() },
-            Self::YouTube => ExportConfig { platform: self.clone(), width: 3840, height: 2160, bitrate_mbps: 45.0, codec: "av1".into() },
-            Self::Instagram => ExportConfig { platform: self.clone(), width: 1080, height: 1920, bitrate_mbps: 4.0, codec: "h264".into() },
+            Self::Douyin => ExportConfig {
+                platform: self.clone(),
+                width: 1080,
+                height: 1920,
+                bitrate_mbps: 6.0,
+                codec: "h264".into(),
+            },
+            Self::Bilibili => ExportConfig {
+                platform: self.clone(),
+                width: 1920,
+                height: 1080,
+                bitrate_mbps: 10.0,
+                codec: "h265".into(),
+            },
+            Self::Xiaohongshu => ExportConfig {
+                platform: self.clone(),
+                width: 1080,
+                height: 1440,
+                bitrate_mbps: 4.0,
+                codec: "h264".into(),
+            },
+            Self::WechatVideo => ExportConfig {
+                platform: self.clone(),
+                width: 1080,
+                height: 1080,
+                bitrate_mbps: 5.0,
+                codec: "h264".into(),
+            },
+            Self::YouTube => ExportConfig {
+                platform: self.clone(),
+                width: 3840,
+                height: 2160,
+                bitrate_mbps: 45.0,
+                codec: "av1".into(),
+            },
+            Self::Instagram => ExportConfig {
+                platform: self.clone(),
+                width: 1080,
+                height: 1920,
+                bitrate_mbps: 4.0,
+                codec: "h264".into(),
+            },
         }
     }
 
@@ -83,7 +120,8 @@ pub struct ComposeResult {
 
 impl Composer {
     pub fn new() -> Self {
-        let temp_dir = std::env::temp_dir().join(format!("vidcraft_compose_{}", std::process::id()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("vidcraft_compose_{}", std::process::id()));
         Self { temp_dir }
     }
 
@@ -95,6 +133,7 @@ impl Composer {
     ///
     /// `shot_durations` aligns with the sorted material files and trims/loops
     /// each clip to the storyboard shot length.
+    #[allow(clippy::too_many_arguments)]
     pub async fn compose(
         &self,
         style: &StyleProfile,
@@ -105,11 +144,12 @@ impl Composer {
         bgm_path: Option<&Path>,
         output_path: &Path,
     ) -> Result<ComposeResult, ComposerError> {
-        std::fs::create_dir_all(&self.temp_dir)
-            .map_err(|e| ComposerError::Io(e.to_string()))?;
+        std::fs::create_dir_all(&self.temp_dir).map_err(|e| ComposerError::Io(e.to_string()))?;
 
         tracing::info!(
-            "Composing video for {} ({})", export_config.platform.name(), export_config.codec
+            "Composing video for {} ({})",
+            export_config.platform.name(),
+            export_config.codec
         );
 
         // ── Step 1: normalize + trim + color grade every clip ──
@@ -120,7 +160,8 @@ impl Composer {
         let material_files = collect_material_files(material_dir)?;
         if material_files.is_empty() {
             return Err(ComposerError::ExportFailed(format!(
-                "No material files found in {}", material_dir.display()
+                "No material files found in {}",
+                material_dir.display()
             )));
         }
 
@@ -128,19 +169,35 @@ impl Composer {
         for (i, mat_path) in material_files.iter().enumerate() {
             let output = graded_dir.join(format!("shot_{:03}.mp4", i));
             let dur = shot_durations.get(i).copied().unwrap_or(0.0).max(0.0);
-            let is_image = mat_path.extension()
+            let is_image = mat_path
+                .extension()
                 .and_then(|e| e.to_str())
                 .map(|e| matches!(e.to_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp"))
                 .unwrap_or(false);
 
             if is_image {
                 let tmp_clip = self.temp_dir.join(format!("img_{:03}.mp4", i));
-                image_to_clip(mat_path, &tmp_clip, export_config, if dur > 0.0 { dur } else { 3.0 })?;
+                image_to_clip(
+                    mat_path,
+                    &tmp_clip,
+                    export_config,
+                    if dur > 0.0 { dur } else { 3.0 },
+                )?;
                 grade_clip(&tmp_clip, &output, style, export_config, None)?;
                 clip_durations.push(if dur > 0.0 { dur } else { 3.0 });
             } else {
-                grade_clip(mat_path, &output, style, export_config, if dur > 0.0 { Some(dur) } else { None })?;
-                clip_durations.push(if dur > 0.0 { dur } else { probe_duration(mat_path).unwrap_or(3.0) });
+                grade_clip(
+                    mat_path,
+                    &output,
+                    style,
+                    export_config,
+                    if dur > 0.0 { Some(dur) } else { None },
+                )?;
+                clip_durations.push(if dur > 0.0 {
+                    dur
+                } else {
+                    probe_duration(mat_path).unwrap_or(3.0)
+                });
             }
         }
 
@@ -159,7 +216,10 @@ impl Composer {
                 export_config,
             ) {
                 Ok(()) => {
-                    tracing::info!("Transitions: xfade crossfade (dissolve ratio {:.2})", dissolve_ratio);
+                    tracing::info!(
+                        "Transitions: xfade crossfade (dissolve ratio {:.2})",
+                        dissolve_ratio
+                    );
                     true
                 }
                 Err(e) => {
@@ -176,23 +236,29 @@ impl Composer {
 
         // ── Step 3: animation overlay (text elements) ──
         let overlay_path = self.temp_dir.join("overlay.mp4");
-        apply_animation_overlay(&concat_path, &overlay_path, animation_timeline, style, export_config)?;
+        apply_animation_overlay(
+            &concat_path,
+            &overlay_path,
+            animation_timeline,
+            style,
+            export_config,
+        )?;
 
         // ── Step 4: re-encode to platform spec (+ optional BGM) ──
         let final_path = self.temp_dir.join("final.mp4");
         reencode_to_platform(&overlay_path, &final_path, export_config, bgm_path, style)?;
 
         // Copy final output
-        if let Some(parent) = output_path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent).ok();
-            }
+        if let Some(parent) = output_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).ok();
         }
         std::fs::copy(&final_path, output_path)
             .map_err(|e| ComposerError::Io(format!("Failed to copy output: {}", e)))?;
 
-        let metadata = std::fs::metadata(output_path)
-            .map_err(|e| ComposerError::Io(e.to_string()))?;
+        let metadata =
+            std::fs::metadata(output_path).map_err(|e| ComposerError::Io(e.to_string()))?;
 
         let total_duration: f64 = clip_durations.iter().sum();
 
@@ -204,6 +270,12 @@ impl Composer {
     }
 }
 
+impl Default for Composer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Collect all material files (video + image) from a directory, sorted.
 fn collect_material_files(dir: &Path) -> Result<Vec<PathBuf>, ComposerError> {
     let mut files = Vec::new();
@@ -211,10 +283,19 @@ fn collect_material_files(dir: &Path) -> Result<Vec<PathBuf>, ComposerError> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
             let path = entry.path();
-            if path.extension().map_or(false, |e| {
-                matches!(e.to_str().map(|s| s.to_lowercase()).as_deref(),
-                    Some("mp4") | Some("mov") | Some("mkv") | Some("avi") | Some("webm")
-                    | Some("png") | Some("jpg") | Some("jpeg") | Some("webp"))
+            if path.extension().is_some_and(|e| {
+                matches!(
+                    e.to_str().map(|s| s.to_lowercase()).as_deref(),
+                    Some("mp4")
+                        | Some("mov")
+                        | Some("mkv")
+                        | Some("avi")
+                        | Some("webm")
+                        | Some("png")
+                        | Some("jpg")
+                        | Some("jpeg")
+                        | Some("webp")
+                )
             }) {
                 files.push(path);
             }
@@ -231,15 +312,28 @@ fn probe_duration(path: &Path) -> Option<f64> {
         .arg(path)
         .output()
         .ok()?;
-    if !out.status.success() { return None; }
+    if !out.status.success() {
+        return None;
+    }
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    v["format"]["duration"].as_str().and_then(|s| s.parse::<f64>().ok())
+    v["format"]["duration"]
+        .as_str()
+        .and_then(|s| s.parse::<f64>().ok())
 }
 
 /// Check whether a file has an audio stream.
 fn has_audio(path: &Path) -> bool {
     let out = std::process::Command::new("ffprobe")
-        .args(["-v", "quiet", "-select_streams", "a", "-show_entries", "stream=codec_type", "-of", "csv=p=0"])
+        .args([
+            "-v",
+            "quiet",
+            "-select_streams",
+            "a",
+            "-show_entries",
+            "stream=codec_type",
+            "-of",
+            "csv=p=0",
+        ])
         .arg(path)
         .output();
     match out {
@@ -249,15 +343,32 @@ fn has_audio(path: &Path) -> bool {
 }
 
 /// Convert a still image into a clip at target size for `dur` seconds.
-fn image_to_clip(input: &Path, output: &Path, config: &ExportConfig, dur: f64) -> Result<(), ComposerError> {
+fn image_to_clip(
+    input: &Path,
+    output: &Path,
+    config: &ExportConfig,
+    dur: f64,
+) -> Result<(), ComposerError> {
     let vf = format!(
         "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black,fps=30",
         config.width, config.height, config.width, config.height
     );
     run_ffmpeg(&[
-        "-y", "-loop", "1", "-t", &format!("{:.2}", dur), "-i", &input.to_string_lossy(),
-        "-vf", &vf, "-r", "30",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p",
+        "-y",
+        "-loop",
+        "1",
+        "-t",
+        &format!("{:.2}", dur),
+        "-i",
+        &input.to_string_lossy(),
+        "-vf",
+        &vf,
+        "-r",
+        "30",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
         &output.to_string_lossy(),
     ])
 }
@@ -282,40 +393,64 @@ fn grade_clip(
         "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black,fps=30",
         config.width, config.height, config.width, config.height
     );
-    vf.push_str(&format!(",eq=saturation={:.3}:contrast={:.3}:brightness={:.3}", sat, contrast, brightness));
+    vf.push_str(&format!(
+        ",eq=saturation={:.3}:contrast={:.3}:brightness={:.3}",
+        sat, contrast, brightness
+    ));
 
     let temp = style.color.temperature_value;
     if temp > 0.55 {
         let warmth = (temp - 0.5) * 2.0;
-        vf.push_str(&format!(",colorbalance=rs={:.3}:bs=-{:.3}", warmth * 0.15, warmth * 0.15));
+        vf.push_str(&format!(
+            ",colorbalance=rs={:.3}:bs=-{:.3}",
+            warmth * 0.15,
+            warmth * 0.15
+        ));
     } else if temp < 0.45 {
         let coolness = (0.5 - temp) * 2.0;
-        vf.push_str(&format!(",colorbalance=rs=-{:.3}:bs={:.3}", coolness * 0.15, coolness * 0.15));
+        vf.push_str(&format!(
+            ",colorbalance=rs=-{:.3}:bs={:.3}",
+            coolness * 0.15,
+            coolness * 0.15
+        ));
     }
 
     let src_has_audio = has_audio(input);
     let mut args: Vec<String> = vec!["-y".into()];
     if dur.is_some() {
-        args.push("-stream_loop".into()); args.push("-1".into());
+        args.push("-stream_loop".into());
+        args.push("-1".into());
     }
-    args.push("-i".into()); args.push(input.to_string_lossy().to_string());
+    args.push("-i".into());
+    args.push(input.to_string_lossy().to_string());
     if !src_has_audio {
-        args.push("-f".into()); args.push("lavfi".into());
-        args.push("-i".into()); args.push("anullsrc=r=44100:cl=stereo".into());
+        args.push("-f".into());
+        args.push("lavfi".into());
+        args.push("-i".into());
+        args.push("anullsrc=r=44100:cl=stereo".into());
     }
     if let Some(d) = dur {
-        args.push("-t".into()); args.push(format!("{:.2}", d));
+        args.push("-t".into());
+        args.push(format!("{:.2}", d));
     }
-    args.push("-vf".into()); args.push(vf);
+    args.push("-vf".into());
+    args.push(vf);
     if !src_has_audio {
-        args.push("-map".into()); args.push("0:v:0".into());
-        args.push("-map".into()); args.push("1:a:0".into());
+        args.push("-map".into());
+        args.push("0:v:0".into());
+        args.push("-map".into());
+        args.push("1:a:0".into());
     }
-    args.push("-c:v".into()); args.push("libx264".into());
-    args.push("-pix_fmt".into()); args.push("yuv420p".into());
-    args.push("-c:a".into()); args.push("aac".into());
-    args.push("-ar".into()); args.push("44100".into());
-    args.push("-ac".into()); args.push("2".into());
+    args.push("-c:v".into());
+    args.push("libx264".into());
+    args.push("-pix_fmt".into());
+    args.push("yuv420p".into());
+    args.push("-c:a".into());
+    args.push("aac".into());
+    args.push("-ar".into());
+    args.push("44100".into());
+    args.push("-ac".into());
+    args.push("2".into());
     args.push(output.to_string_lossy().to_string());
 
     let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
@@ -333,7 +468,10 @@ pub fn find_default_font() -> Option<String> {
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
         "/System/Library/Fonts/PingFang.ttc",
     ];
-    candidates.iter().find(|p| std::path::Path::new(p).exists()).map(|s| s.to_string())
+    candidates
+        .iter()
+        .find(|p| std::path::Path::new(p).exists())
+        .map(|s| s.to_string())
 }
 
 /// Escape a text for use inside an ffmpeg drawtext filter value.
@@ -369,11 +507,17 @@ fn apply_animation_overlay(
         let start = el.keyframes.entrance.start_sec.max(0.0);
         let end = el.keyframes.exit.start_sec + el.keyframes.exit.duration_sec;
         let content = escape_drawtext(&el.content);
-        if content.trim().is_empty() { continue; }
+        if content.trim().is_empty() {
+            continue;
+        }
 
         let fontsize = (el.style.font_size.unwrap_or(40.0) as u32).clamp(20, 120);
         let color = el.style.color.clone().unwrap_or_else(|| "#FFFFFF".into());
-        let color = if color.starts_with('#') { color } else { format!("#{}", color) };
+        let color = if color.starts_with('#') {
+            color
+        } else {
+            format!("#{}", color)
+        };
 
         filters.push(format!(
             "drawtext={}text='{}':fontcolor={}:fontsize={}:x=(w-text_w)/2:y=h*{}:enable='between(t,{:.2},{:.2})':box=1:boxcolor=black@0.35:boxborderw=8",
@@ -382,40 +526,70 @@ fn apply_animation_overlay(
     }
 
     if filters.is_empty() {
-        return std::fs::copy(input, output).map(|_| ()).map_err(|e| ComposerError::Io(e.to_string()));
+        return std::fs::copy(input, output)
+            .map(|_| ())
+            .map_err(|e| ComposerError::Io(e.to_string()));
     }
 
     let vf = filters.join(",");
     run_ffmpeg(&[
-        "-y", "-i", &input.to_string_lossy(),
-        "-vf", &vf, "-c:v", "libx264", "-pix_fmt", "yuv420p",
-        "-c:a", "copy", &output.to_string_lossy(),
+        "-y",
+        "-i",
+        &input.to_string_lossy(),
+        "-vf",
+        &vf,
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "copy",
+        &output.to_string_lossy(),
     ])
     .or_else(|_| {
-        tracing::warn!("Animation overlay failed (drawtext unavailable?), continuing without overlay");
-        std::fs::copy(input, output).map(|_| ()).map_err(|e| ComposerError::Io(e.to_string()))
+        tracing::warn!(
+            "Animation overlay failed (drawtext unavailable?), continuing without overlay"
+        );
+        std::fs::copy(input, output)
+            .map(|_| ())
+            .map_err(|e| ComposerError::Io(e.to_string()))
     })
 }
 
 /// Concatenate graded clips (hard cuts) using FFmpeg concat demuxer.
-fn concatenate_clips(clips_dir: &Path, output: &Path, _style: &StyleProfile) -> Result<(), ComposerError> {
+fn concatenate_clips(
+    clips_dir: &Path,
+    output: &Path,
+    _style: &StyleProfile,
+) -> Result<(), ComposerError> {
     let concat_file = clips_dir.parent().unwrap().join("concat.txt");
     let mut entries: Vec<PathBuf> = std::fs::read_dir(clips_dir)
         .map_err(|e| ComposerError::Io(e.to_string()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().map_or(false, |e| e == "mp4"))
+        .filter(|p| p.extension().is_some_and(|e| e == "mp4"))
         .collect();
     entries.sort();
 
     let mut list_content = String::new();
     for path in &entries {
-        list_content.push_str(&format!("file '{}'\n", path.to_string_lossy().replace('\\', "/")));
+        list_content.push_str(&format!(
+            "file '{}'\n",
+            path.to_string_lossy().replace('\\', "/")
+        ));
     }
     std::fs::write(&concat_file, &list_content).map_err(|e| ComposerError::Io(e.to_string()))?;
 
     run_ffmpeg(&[
-        "-y", "-f", "concat", "-safe", "0", "-i", &concat_file.to_string_lossy(),
-        "-c", "copy", &output.to_string_lossy(),
+        "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        &concat_file.to_string_lossy(),
+        "-c",
+        "copy",
+        &output.to_string_lossy(),
     ])
 }
 
@@ -428,7 +602,9 @@ fn concat_with_xfade(
     config: &ExportConfig,
 ) -> Result<(), ComposerError> {
     let n = clips.len();
-    if n < 2 { return concatenate_clips(clips[0].parent().unwrap(), output, &StyleProfile::new("x")); }
+    if n < 2 {
+        return concatenate_clips(clips[0].parent().unwrap(), output, &StyleProfile::new("x"));
+    }
 
     let mut inputs: Vec<String> = Vec::new();
     for c in clips {
@@ -440,22 +616,33 @@ fn concat_with_xfade(
     let mut chains: Vec<String> = Vec::new();
     let mut vprev = "[0:v]".to_string();
     let mut elapsed = durations[0];
-    for i in 1..n {
+    for (i, d) in durations.iter().enumerate().skip(1) {
         let offset = (elapsed - xfade_dur).max(0.0);
-        let label = if i == n - 1 { "[vout]".to_string() } else { format!("[vx{}]", i) };
+        let label = if i == n - 1 {
+            "[vout]".to_string()
+        } else {
+            format!("[vx{}]", i)
+        };
         chains.push(format!(
             "{}[{}:v]xfade=transition=fade:duration={:.2}:offset={:.2}{}",
             vprev, i, xfade_dur, offset, label
         ));
         vprev = label;
-        elapsed += durations[i] - xfade_dur;
+        elapsed += d - xfade_dur;
     }
 
     // Audio: matching acrossfade chain so audio length == video length
     let mut aprev = "[0:a]".to_string();
     for i in 1..n {
-        let label = if i == n - 1 { "[aout]".to_string() } else { format!("[ax{}]", i) };
-        chains.push(format!("{}[{}:a]acrossfade=d={:.2}{}", aprev, i, xfade_dur, label));
+        let label = if i == n - 1 {
+            "[aout]".to_string()
+        } else {
+            format!("[ax{}]", i)
+        };
+        chains.push(format!(
+            "{}[{}:a]acrossfade=d={:.2}{}",
+            aprev, i, xfade_dur, label
+        ));
         aprev = label;
     }
     let filter = chains.join(";");
@@ -464,14 +651,22 @@ fn concat_with_xfade(
     args.extend(inputs);
     args.push("-filter_complex".into());
     args.push(filter);
-    args.push("-map".into()); args.push("[vout]".into());
-    args.push("-map".into()); args.push("[aout]".into());
-    args.push("-c:v".into()); args.push("libx264".into());
-    args.push("-pix_fmt".into()); args.push("yuv420p".into());
-    args.push("-r".into()); args.push("30".into());
-    args.push("-s".into()); args.push(format!("{}x{}", config.width, config.height));
-    args.push("-c:a".into()); args.push("aac".into());
-    args.push("-b:a".into()); args.push("128k".into());
+    args.push("-map".into());
+    args.push("[vout]".into());
+    args.push("-map".into());
+    args.push("[aout]".into());
+    args.push("-c:v".into());
+    args.push("libx264".into());
+    args.push("-pix_fmt".into());
+    args.push("yuv420p".into());
+    args.push("-r".into());
+    args.push("30".into());
+    args.push("-s".into());
+    args.push(format!("{}x{}", config.width, config.height));
+    args.push("-c:a".into());
+    args.push("aac".into());
+    args.push("-b:a".into());
+    args.push("128k".into());
     args.push("-shortest".into());
     args.push(output.to_string_lossy().to_string());
 
@@ -500,21 +695,29 @@ fn reencode_to_platform(
     let bitrate = format!("{}M", config.bitrate_mbps);
 
     let mut args: Vec<String> = vec![
-        "-y".into(), "-i".into(), input.to_string_lossy().to_string(),
+        "-y".into(),
+        "-i".into(),
+        input.to_string_lossy().to_string(),
     ];
 
-    let bgm_present = bgm_path.map_or(false, |p| p.exists());
+    let bgm_present = bgm_path.is_some_and(|p| p.exists());
     if bgm_present {
         let bgm = bgm_path.unwrap();
-        args.push("-stream_loop".into()); args.push("-1".into());
-        args.push("-i".into()); args.push(bgm.to_string_lossy().to_string());
+        args.push("-stream_loop".into());
+        args.push("-1".into());
+        args.push("-i".into());
+        args.push(bgm.to_string_lossy().to_string());
     }
 
     args.extend([
-        "-vf".into(), scale,
-        "-c:v".into(), codec.into(),
-        "-b:v".into(), bitrate,
-        "-pix_fmt".into(), "yuv420p".into(),
+        "-vf".into(),
+        scale,
+        "-c:v".into(),
+        codec.into(),
+        "-b:v".into(),
+        bitrate,
+        "-pix_fmt".into(),
+        "yuv420p".into(),
     ]);
 
     if bgm_present {

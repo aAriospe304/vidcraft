@@ -99,7 +99,8 @@ impl PluginRuntime {
 
         std::fs::create_dir_all(&self.plugins_dir).map_err(|e| PluginError::Io(e.to_string()))?;
 
-        let name = src.file_stem()
+        let name = src
+            .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("plugin")
             .to_string();
@@ -127,14 +128,15 @@ impl PluginRuntime {
         if !self.plugins_dir.exists() {
             return Ok(result);
         }
-        for entry in std::fs::read_dir(&self.plugins_dir).map_err(|e| PluginError::Io(e.to_string()))? {
+        for entry in
+            std::fs::read_dir(&self.plugins_dir).map_err(|e| PluginError::Io(e.to_string()))?
+        {
             let path = entry.map_err(|e| PluginError::Io(e.to_string()))?.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("json") {
-                if let Ok(text) = std::fs::read_to_string(&path) {
-                    if let Ok(meta) = serde_json::from_str::<PluginMeta>(&text) {
-                        result.push(meta);
-                    }
-                }
+            if path.extension().and_then(|e| e.to_str()) == Some("json")
+                && let Ok(text) = std::fs::read_to_string(&path)
+                && let Ok(meta) = serde_json::from_str::<PluginMeta>(&text)
+            {
+                result.push(meta);
             }
         }
         result.sort_by(|a, b| a.name.cmp(&b.name));
@@ -157,10 +159,15 @@ impl PluginRuntime {
         };
         validate_module(&wasm_bytes)?;
 
-        let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("plugin").to_string();
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("plugin")
+            .to_string();
         let manifest = self.plugins_dir.join(format!("{}.plugin.json", name));
         if manifest.exists() {
-            let text = std::fs::read_to_string(&manifest).map_err(|e| PluginError::Io(e.to_string()))?;
+            let text =
+                std::fs::read_to_string(&manifest).map_err(|e| PluginError::Io(e.to_string()))?;
             if let Ok(meta) = serde_json::from_str::<PluginMeta>(&text) {
                 return Ok(meta);
             }
@@ -200,39 +207,47 @@ impl PluginRuntime {
             .build();
         let mut store = wasmtime::Store::new(&engine, StoreState { limits });
         store.limiter(|s| &mut s.limits);
-        store.set_fuel(PLUGIN_FUEL)
+        store
+            .set_fuel(PLUGIN_FUEL)
             .map_err(|e| PluginError::Runtime(format!("set_fuel: {}", e)))?;
 
         let instance = wasmtime::Instance::new(&mut store, &module, &[])
             .map_err(|e| PluginError::Trap(format!("instantiate: {}", e)))?;
 
-        let memory = instance.get_memory(&mut store, "memory")
+        let memory = instance
+            .get_memory(&mut store, "memory")
             .ok_or_else(|| PluginError::MissingExport("memory".into()))?;
-        let alloc = instance.get_typed_func::<i32, i32>(&mut store, "vidcraft_alloc")
+        let alloc = instance
+            .get_typed_func::<i32, i32>(&mut store, "vidcraft_alloc")
             .map_err(|_| PluginError::MissingExport("vidcraft_alloc".into()))?;
-        let process = instance.get_typed_func::<(i32, i32), i64>(&mut store, "vidcraft_process")
+        let process = instance
+            .get_typed_func::<(i32, i32), i64>(&mut store, "vidcraft_process")
             .map_err(|_| PluginError::MissingExport("vidcraft_process".into()))?;
 
         let input_bytes = input.as_bytes();
         let len = input_bytes.len() as i32;
-        let ptr = alloc.call(&mut store, len)
+        let ptr = alloc
+            .call(&mut store, len)
             .map_err(|e| PluginError::Trap(format!("alloc: {}", e)))?;
 
         {
             let data = memory.data_mut(&mut store);
             let start = ptr as usize;
-            let slice = data.get_mut(start..start + len as usize)
+            let slice = data
+                .get_mut(start..start + len as usize)
                 .ok_or_else(|| PluginError::Trap("alloc out of bounds".into()))?;
             slice.copy_from_slice(input_bytes);
         }
 
-        let ret = process.call(&mut store, (ptr, len))
+        let ret = process
+            .call(&mut store, (ptr, len))
             .map_err(|e| PluginError::Trap(format!("process: {}", e)))?;
 
         let out_ptr = ((ret as u64) >> 32) as usize;
         let out_len = ((ret as u64) & 0xFFFF_FFFF) as usize;
         let data = memory.data(&store);
-        let slice = data.get(out_ptr..out_ptr.saturating_add(out_len))
+        let slice = data
+            .get(out_ptr..out_ptr.saturating_add(out_len))
             .ok_or_else(|| PluginError::Trap("result out of bounds".into()))?;
 
         String::from_utf8(slice.to_vec())
@@ -254,7 +269,9 @@ fn validate_module(wasm_bytes: &[u8]) -> Result<(), PluginError> {
 }
 
 impl Default for PluginRuntime {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -341,7 +358,8 @@ mod tests {
 
     #[test]
     fn test_install_wat_and_execute() {
-        let tmp = std::env::temp_dir().join(format!("vidcraft_plugin_install_{}", std::process::id()));
+        let tmp =
+            std::env::temp_dir().join(format!("vidcraft_plugin_install_{}", std::process::id()));
         std::fs::create_dir_all(&tmp).unwrap();
         let wat_path = tmp.join("append.wat");
         std::fs::write(&wat_path, APPEND_PLUGIN).unwrap();
@@ -351,7 +369,9 @@ mod tests {
         assert_eq!(meta.name, "append");
 
         let installed = rt.plugins_dir().join("append.wasm");
-        let out = rt.execute(installed.to_str().unwrap(), r#"{"a":1}"#).unwrap();
+        let out = rt
+            .execute(installed.to_str().unwrap(), r#"{"a":1}"#)
+            .unwrap();
         assert_eq!(out, r#"{"a":1} [wasm]"#);
 
         let list = rt.list().unwrap();

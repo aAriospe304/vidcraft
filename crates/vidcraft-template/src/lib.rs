@@ -4,11 +4,11 @@
 //!   Template video → Structure detection → Animation trigger extraction
 //!   → .style (template-weighted) → Batch text input → Mass video generation
 
-use vidcraft_core::style::{StyleProfile, TemplateProfile, AnimationTrigger};
-use vidcraft_style::video;
-use vidcraft_style::cut_detect;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use vidcraft_core::style::{AnimationTrigger, StyleProfile, TemplateProfile};
+use vidcraft_style::cut_detect;
+use vidcraft_style::video;
 
 /// Template detection and extraction engine.
 pub struct TemplateExtractor;
@@ -86,8 +86,7 @@ impl TemplateExtractor {
             return Err(TemplateError::VideoNotFound(video_path.into()));
         }
 
-        std::fs::create_dir_all(temp_dir)
-            .map_err(|e| TemplateError::Io(e.to_string()))?;
+        std::fs::create_dir_all(temp_dir).map_err(|e| TemplateError::Io(e.to_string()))?;
 
         // Step 1: Get video info and extract keyframes
         let info = video::probe_video(video_p)
@@ -123,8 +122,19 @@ impl TemplateExtractor {
             fixed_segments: segments,
             variable_regions,
             animation_triggers: triggers,
-            layer_stack: vec!["background".into(), "content".into(), "overlay_text".into(), "branding".into()],
+            layer_stack: vec![
+                "background".into(),
+                "content".into(),
+                "overlay_text".into(),
+                "branding".into(),
+            ],
         })
+    }
+}
+
+impl Default for TemplateExtractor {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -149,8 +159,7 @@ impl TemplateFiller {
         export_config: &vidcraft_composer::ExportConfig,
     ) -> Result<Vec<BatchResult>, TemplateError> {
         let mut results = Vec::new();
-        std::fs::create_dir_all(output_dir)
-            .map_err(|e| TemplateError::Io(e.to_string()))?;
+        std::fs::create_dir_all(output_dir).map_err(|e| TemplateError::Io(e.to_string()))?;
 
         for (i, item) in items.iter().enumerate() {
             tracing::info!("Filling template item {}: {}", i, item.text);
@@ -187,8 +196,8 @@ impl TemplateFiller {
     }
 
     /// Render a single template item to video using the extracted template structure:
-/// segment windows from template.structure set where each element appears, and
-/// keyword-triggered animations become a highlight banner in the info window.
+    /// segment windows from template.structure set where each element appears, and
+    /// keyword-triggered animations become a highlight banner in the info window.
     fn render_template_item(
         &self,
         text: &str,
@@ -218,10 +227,18 @@ impl TemplateFiller {
             ];
         }
 
-        let fontcolor = self.style.typography.color_palette.first()
+        let fontcolor = self
+            .style
+            .typography
+            .color_palette
+            .first()
             .cloned()
             .unwrap_or_else(|| "#FFFFFF".into());
-        let fontcolor = if fontcolor.starts_with('#') { fontcolor } else { format!("#{}", fontcolor) };
+        let fontcolor = if fontcolor.starts_with('#') {
+            fontcolor
+        } else {
+            format!("#{}", fontcolor)
+        };
         let font_prefix = vidcraft_composer::find_default_font()
             .map(|f| format!("fontfile='{}':", f.replace(':', "\\:")))
             .unwrap_or_default();
@@ -243,11 +260,20 @@ impl TemplateFiller {
             } else if idx == last_idx {
                 ("关注 · 点赞 · 收藏", 48)
             } else if name.contains("info") || name.contains("data") || name.contains("overlay") {
-                (if highlight.is_empty() { full.as_str() } else { highlight.as_str() }, 56)
+                (
+                    if highlight.is_empty() {
+                        full.as_str()
+                    } else {
+                        highlight.as_str()
+                    },
+                    56,
+                )
             } else {
                 (full.as_str(), 44)
             };
-            if content.is_empty() { continue; }
+            if content.is_empty() {
+                continue;
+            }
             filters.push(format!(
                 "drawtext={}text='{}':fontcolor={}:fontsize={}:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t,{:.2},{:.2})':box=1:boxcolor=black@0.5:boxborderw=10",
                 font_prefix, content, fontcolor, size,
@@ -265,13 +291,19 @@ impl TemplateFiller {
         let vf = filters.join(",");
         let status = std::process::Command::new("ffmpeg")
             .args(["-y", "-f", "lavfi", "-i"])
-            .arg(format!("color=c=0x101828:s={}x{}:d={:.2}", config.width, config.height, total))
+            .arg(format!(
+                "color=c=0x101828:s={}x{}:d={:.2}",
+                config.width, config.height, total
+            ))
             .args(["-vf", &vf])
-            .args(["-c:v", match config.codec.as_str() {
-                "h265" => "libx265",
-                "av1" => "libaom-av1",
-                _ => "libx264",
-            }])
+            .args([
+                "-c:v",
+                match config.codec.as_str() {
+                    "h265" => "libx265",
+                    "av1" => "libaom-av1",
+                    _ => "libx264",
+                },
+            ])
             .args(["-b:v", &format!("{}M", config.bitrate_mbps)])
             .args(["-pix_fmt", "yuv420p", "-r", "30", "-t"])
             .arg(format!("{:.2}", total))
@@ -303,7 +335,10 @@ impl TemplateFiller {
 }
 
 /// Detect template segments from cut analysis.
-fn detect_template_segments(cut_analysis: &cut_detect::CutAnalysis, total_duration: f64) -> Vec<TemplateSegmentSpec> {
+fn detect_template_segments(
+    cut_analysis: &cut_detect::CutAnalysis,
+    total_duration: f64,
+) -> Vec<TemplateSegmentSpec> {
     let mut segments = Vec::new();
 
     if cut_analysis.cuts.is_empty() {
@@ -341,10 +376,26 @@ fn detect_template_segments(cut_analysis: &cut_detect::CutAnalysis, total_durati
     // If too many segments, simplify to 4-segment template
     if segments.len() > 4 {
         segments = vec![
-            TemplateSegmentSpec { name: "intro".into(), start_percent: 0.0, end_percent: 8.0 },
-            TemplateSegmentSpec { name: "content".into(), start_percent: 8.0, end_percent: 35.0 },
-            TemplateSegmentSpec { name: "info".into(), start_percent: 35.0, end_percent: 70.0 },
-            TemplateSegmentSpec { name: "cta".into(), start_percent: 70.0, end_percent: 100.0 },
+            TemplateSegmentSpec {
+                name: "intro".into(),
+                start_percent: 0.0,
+                end_percent: 8.0,
+            },
+            TemplateSegmentSpec {
+                name: "content".into(),
+                start_percent: 8.0,
+                end_percent: 35.0,
+            },
+            TemplateSegmentSpec {
+                name: "info".into(),
+                start_percent: 35.0,
+                end_percent: 70.0,
+            },
+            TemplateSegmentSpec {
+                name: "cta".into(),
+                start_percent: 70.0,
+                end_percent: 100.0,
+            },
         ];
     }
 
@@ -357,17 +408,26 @@ fn detect_variable_regions(_segments: &[TemplateSegmentSpec]) -> Vec<VariableReg
     vec![
         VariableRegion {
             name: "title_text".into(),
-            x: 0.1, y: 0.05, width: 0.8, height: 0.15,
+            x: 0.1,
+            y: 0.05,
+            width: 0.8,
+            height: 0.15,
             content_type: VariableContentType::Text,
         },
         VariableRegion {
             name: "main_content".into(),
-            x: 0.1, y: 0.25, width: 0.8, height: 0.55,
+            x: 0.1,
+            y: 0.25,
+            width: 0.8,
+            height: 0.55,
             content_type: VariableContentType::Video,
         },
         VariableRegion {
             name: "data_overlay".into(),
-            x: 0.1, y: 0.85, width: 0.8, height: 0.1,
+            x: 0.1,
+            y: 0.85,
+            width: 0.8,
+            height: 0.1,
             content_type: VariableContentType::DataWidget,
         },
     ]
@@ -410,9 +470,32 @@ fn extract_keywords(text: &str) -> Vec<String> {
 
     // Extract known trigger keywords
     let trigger_words = [
-        "比分", "绝杀", "涨停", "暴跌", "发布", "上市", "开售", "闭眼入", "平替",
-        "必点", "几块钱", "回购", "酥脆", "好吃", "反转", "高能", "泪目",
-        "恋情", "分手", "官宣", "塌房", "突发", "地震", "政策", "价格", "新品",
+        "比分",
+        "绝杀",
+        "涨停",
+        "暴跌",
+        "发布",
+        "上市",
+        "开售",
+        "闭眼入",
+        "平替",
+        "必点",
+        "几块钱",
+        "回购",
+        "酥脆",
+        "好吃",
+        "反转",
+        "高能",
+        "泪目",
+        "恋情",
+        "分手",
+        "官宣",
+        "塌房",
+        "突发",
+        "地震",
+        "政策",
+        "价格",
+        "新品",
     ];
 
     for word in &trigger_words {

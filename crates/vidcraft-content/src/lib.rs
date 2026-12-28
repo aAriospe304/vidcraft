@@ -3,8 +3,8 @@
 //! Uses LLM to generate shot-by-shot storyboards from creative text,
 //! constrained by a style profile's rhythm, camera, and mood parameters.
 
-use vidcraft_core::style::StyleProfile;
 use vidcraft_core::AnimationCue;
+use vidcraft_core::style::StyleProfile;
 
 /// Storyboard planner agent: creative text → shot-by-shot storyboard.
 pub struct StoryboardPlanner;
@@ -29,10 +29,12 @@ impl StoryboardPlanner {
         gateway: Option<&vidcraft_ai_gateway::AiGateway>,
     ) -> Result<Storyboard, ContentError> {
         // If LLM is available, use it
-        if let Some(gw) = gateway {
-            if gw.llm_available() {
-                return self.plan_with_llm(creative_text, style, target_duration_sec, gw).await;
-            }
+        if let Some(gw) = gateway
+            && gw.llm_available()
+        {
+            return self
+                .plan_with_llm(creative_text, style, target_duration_sec, gw)
+                .await;
         }
 
         // Fallback: template-based storyboard
@@ -50,8 +52,8 @@ impl StoryboardPlanner {
     ) -> Result<Storyboard, ContentError> {
         let system = include_str!("../prompts/storyboard_system.txt");
 
-        let style_json = serde_json::to_string(style)
-            .map_err(|e| ContentError::Serialization(e.to_string()))?;
+        let style_json =
+            serde_json::to_string(style).map_err(|e| ContentError::Serialization(e.to_string()))?;
 
         let user = format!(
             "Creative text: {}\nTarget duration: {}s\nStyle profile:\n{}",
@@ -65,24 +67,34 @@ impl StoryboardPlanner {
             max_tokens: 8000,
         };
 
-        let storyboard: LlmStoryboard = gateway.chat_json(request).await
+        let storyboard: LlmStoryboard = gateway
+            .chat_json(request)
+            .await
             .map_err(|e| ContentError::LlmFailed(e.to_string()))?;
 
         Ok(Storyboard {
             total_duration_sec: storyboard.total_duration_sec,
-            shots: storyboard.shots.into_iter().map(|s| Shot {
-                shot_id: s.shot_id,
-                duration_sec: s.duration_sec,
-                shot_type: s.shot_type,
-                visual_description: s.visual_description,
-                transition_from_previous: s.transition_from_previous,
-                animation_cues: s.animation_cues.into_iter().map(|c| AnimationCue {
-                    time_sec: c.time_sec,
-                    animation: c.animation,
-                    content: c.content,
-                }).collect(),
-                subtitle_text: s.subtitle_text,
-            }).collect(),
+            shots: storyboard
+                .shots
+                .into_iter()
+                .map(|s| Shot {
+                    shot_id: s.shot_id,
+                    duration_sec: s.duration_sec,
+                    shot_type: s.shot_type,
+                    visual_description: s.visual_description,
+                    transition_from_previous: s.transition_from_previous,
+                    animation_cues: s
+                        .animation_cues
+                        .into_iter()
+                        .map(|c| AnimationCue {
+                            time_sec: c.time_sec,
+                            animation: c.animation,
+                            content: c.content,
+                        })
+                        .collect(),
+                    subtitle_text: s.subtitle_text,
+                })
+                .collect(),
         })
     }
 
@@ -135,6 +147,12 @@ impl StoryboardPlanner {
     }
 }
 
+impl Default for StoryboardPlanner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl MaterialCurator {
     pub fn new() -> Self {
         Self
@@ -143,11 +161,7 @@ impl MaterialCurator {
     /// Curate materials for a storyboard.
     /// Returns paths to existing materials found in user's library,
     /// and generation prompts for materials that need AI generation.
-    pub fn curate(
-        &self,
-        storyboard: &Storyboard,
-        user_materials: &[String],
-    ) -> MaterialMap {
+    pub fn curate(&self, storyboard: &Storyboard, user_materials: &[String]) -> MaterialMap {
         let mut map = MaterialMap { shots: Vec::new() };
 
         for shot in &storyboard.shots {
@@ -169,9 +183,7 @@ impl MaterialCurator {
                 // Generate a prompt for AI generation
                 let prompt = format!(
                     "{} shot, {}, cinematic lighting, {}",
-                    shot.shot_type,
-                    shot.visual_description,
-                    "4K resolution"
+                    shot.shot_type, shot.visual_description, "4K resolution"
                 );
                 map.shots.push(MaterialEntry {
                     shot_id: shot.shot_id,
@@ -183,6 +195,12 @@ impl MaterialCurator {
         }
 
         map
+    }
+}
+
+impl Default for MaterialCurator {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

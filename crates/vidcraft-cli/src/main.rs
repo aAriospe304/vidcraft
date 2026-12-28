@@ -12,7 +12,11 @@ use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
-#[command(name = "vidcraft", version, about = "Open-source video style extraction and generation engine")]
+#[command(
+    name = "vidcraft",
+    version,
+    about = "Open-source video style extraction and generation engine"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -140,7 +144,11 @@ enum MarketAction {
     /// Search for styles
     Search { query: String },
     /// Download a style by ID
-    Download { id: String, #[arg(short, long, default_value = "downloaded.style")] output: String },
+    Download {
+        id: String,
+        #[arg(short, long, default_value = "downloaded.style")]
+        output: String,
+    },
     /// Upload a style
     Upload { path: String },
 }
@@ -162,11 +170,8 @@ enum PluginAction {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("info"));
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .init();
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    tracing_subscriber::fmt().with_env_filter(filter).init();
 
     let cli = Cli::parse();
 
@@ -174,7 +179,11 @@ async fn main() -> anyhow::Result<()> {
     let config = vidcraft_core::VidCraftConfig::load_from(cli.config.as_deref())?;
 
     match cli.command {
-        Commands::Extract { video, output, depth } => {
+        Commands::Extract {
+            video,
+            output,
+            depth,
+        } => {
             tracing::info!("Extracting style from: {}", video);
             let analyzer = vidcraft_style::StyleAnalyzer::new();
             let depth = match depth.as_str() {
@@ -182,38 +191,52 @@ async fn main() -> anyhow::Result<()> {
                 "visual_only" => vidcraft_style::ExtractionDepth::VisualOnly,
                 "template_only" => vidcraft_style::ExtractionDepth::TemplateOnly,
                 _ => {
-                    anyhow::bail!("Unknown extraction depth: {}. Use full, visual_only, or template_only", depth);
+                    anyhow::bail!(
+                        "Unknown extraction depth: {}. Use full, visual_only, or template_only",
+                        depth
+                    );
                 }
             };
             let is_template_only = matches!(depth, vidcraft_style::ExtractionDepth::TemplateOnly);
             let gateway = vidcraft_ai_gateway::AiGateway::new(config.ai.clone());
-            let profile = analyzer.extract(vidcraft_style::StyleExtractionConfig {
-                video_path: video.clone(),
-                user_hint: None,
-                extraction_depth: depth,
-                keyframe_count: 30,
-            }, Some(&gateway)).await?;
+            let profile = analyzer
+                .extract(
+                    vidcraft_style::StyleExtractionConfig {
+                        video_path: video.clone(),
+                        user_hint: None,
+                        extraction_depth: depth,
+                        keyframe_count: 30,
+                    },
+                    Some(&gateway),
+                )
+                .await?;
 
             // For template_only depth, also run the dedicated template extractor
             let mut profile = profile;
             if is_template_only {
-                let temp_dir = std::env::temp_dir().join(format!("vidcraft_tpl_{}", std::process::id()));
-                match vidcraft_template::TemplateExtractor::new().extract(&video, &temp_dir).await {
+                let temp_dir =
+                    std::env::temp_dir().join(format!("vidcraft_tpl_{}", std::process::id()));
+                match vidcraft_template::TemplateExtractor::new()
+                    .extract(&video, &temp_dir)
+                    .await
+                {
                     Ok(structure) => {
                         let mut triggers = std::collections::HashMap::new();
                         for t in &structure.animation_triggers {
                             triggers.insert(t.keyword.clone(), t.clone());
                         }
                         profile.template.is_template_based = true;
-                        profile.template.structure = structure.fixed_segments.iter().map(|s| {
-                            vidcraft_core::style::TemplateSegment {
+                        profile.template.structure = structure
+                            .fixed_segments
+                            .iter()
+                            .map(|s| vidcraft_core::style::TemplateSegment {
                                 name: s.name.clone(),
                                 start_percent: s.start_percent,
                                 end_percent: s.end_percent,
                                 content_type: "segment".into(),
                                 is_fixed: true,
-                            }
-                        }).collect();
+                            })
+                            .collect();
                         profile.template.animation_triggers = triggers;
                         profile.template.confidence = Some(0.7);
                         tracing::info!(
@@ -232,7 +255,16 @@ async fn main() -> anyhow::Result<()> {
             tracing::info!("Style saved to: {}", output);
         }
 
-        Commands::Generate { text, style, output, platform, duration, materials, bgm, blogger_type } => {
+        Commands::Generate {
+            text,
+            style,
+            output,
+            platform,
+            duration,
+            materials,
+            bgm,
+            blogger_type,
+        } => {
             tracing::info!("Generating video: '{}' with style: {}", text, style);
 
             let bt = match blogger_type.as_deref() {
@@ -268,17 +300,24 @@ async fn main() -> anyhow::Result<()> {
             }
         }
 
-        Commands::Batch { style, texts, output } => {
+        Commands::Batch {
+            style,
+            texts,
+            output,
+        } => {
             tracing::info!("Batch production with style: {}, texts: {}", style, texts);
 
             let json = std::fs::read_to_string(&style)?;
             let profile = vidcraft_core::StyleProfile::from_json(&json)?;
 
             if !profile.template.is_template_based {
-                anyhow::bail!("Style file is not template-based. Use a template-extracted .style file for batch production.");
+                anyhow::bail!(
+                    "Style file is not template-based. Use a template-extracted .style file for batch production."
+                );
             }
 
-            let temp_dir = std::env::temp_dir().join(format!("vidcraft_batch_{}", std::process::id()));
+            let temp_dir =
+                std::env::temp_dir().join(format!("vidcraft_batch_{}", std::process::id()));
             let filler = vidcraft_template::TemplateFiller::new(&profile, temp_dir)?;
 
             let text_content = std::fs::read_to_string(&texts)?;
@@ -329,7 +368,12 @@ async fn main() -> anyhow::Result<()> {
             tracing::info!("Exported {} preset styles to {}", count, out_dir.display());
         }
 
-        Commands::Mix { base, donor, fields, output } => {
+        Commands::Mix {
+            base,
+            donor,
+            fields,
+            output,
+        } => {
             let base_json = std::fs::read_to_string(&base)?;
             let donor_json = std::fs::read_to_string(&donor)?;
             let mut base_val: serde_json::Value = serde_json::from_str(&base_json)
@@ -338,7 +382,11 @@ async fn main() -> anyhow::Result<()> {
                 .map_err(|e| anyhow::anyhow!("invalid donor style JSON: {}", e))?;
 
             let mut copied = Vec::new();
-            for field in fields.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            for field in fields
+                .split(',')
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
                 if let Some(v) = donor_val.get(field) {
                     base_val[field] = v.clone();
                     copied.push(field.to_string());
@@ -347,10 +395,19 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
             if let Some(name) = base_val.get_mut("style_name") {
-                *name = serde_json::Value::String(format!("{} (mixed)", name.as_str().unwrap_or("style")));
+                *name = serde_json::Value::String(format!(
+                    "{} (mixed)",
+                    name.as_str().unwrap_or("style")
+                ));
             }
             std::fs::write(&output, serde_json::to_string_pretty(&base_val)?)?;
-            tracing::info!("Mixed {} field(s) from {} into {} -> {}", copied.len(), donor, base, output);
+            tracing::info!(
+                "Mixed {} field(s) from {} into {} -> {}",
+                copied.len(),
+                donor,
+                base,
+                output
+            );
         }
 
         Commands::Market { action } => {
@@ -360,8 +417,10 @@ async fn main() -> anyhow::Result<()> {
                     let results = client.search(&query, None, 20).await?;
                     println!("Found {} styles:", results.len());
                     for r in &results {
-                        println!("  [{:.1}★] {} ({}) — {} downloads — id: {}",
-                            r.rating, r.name, r.blogger_type, r.downloads, r.style_id);
+                        println!(
+                            "  [{:.1}★] {} ({}) — {} downloads — id: {}",
+                            r.rating, r.name, r.blogger_type, r.downloads, r.style_id
+                        );
                     }
                 }
                 MarketAction::Download { id, output } => {
@@ -383,13 +442,19 @@ async fn main() -> anyhow::Result<()> {
             match action {
                 PluginAction::Install { path } => {
                     let meta = runtime.install(&path)?;
-                    println!("Installed plugin '{}' v{} ({:?})", meta.name, meta.version, meta.plugin_type);
+                    println!(
+                        "Installed plugin '{}' v{} ({:?})",
+                        meta.name, meta.version, meta.plugin_type
+                    );
                 }
                 PluginAction::List => {
                     let plugins = runtime.list()?;
                     println!("{} plugins installed:", plugins.len());
                     for p in plugins {
-                        println!("  {} v{} — {:?} — {}", p.name, p.version, p.plugin_type, p.description);
+                        println!(
+                            "  {} v{} — {:?} — {}",
+                            p.name, p.version, p.plugin_type, p.description
+                        );
                     }
                 }
                 PluginAction::Run { path, input } => {
@@ -398,7 +463,11 @@ async fn main() -> anyhow::Result<()> {
                         path.clone()
                     } else {
                         let cand = runtime.plugins_dir().join(format!("{}.wasm", path));
-                        if cand.exists() { cand.to_string_lossy().to_string() } else { path.clone() }
+                        if cand.exists() {
+                            cand.to_string_lossy().to_string()
+                        } else {
+                            path.clone()
+                        }
                     };
                     let out = runtime.execute(&resolved, &input)?;
                     println!("{}", out);

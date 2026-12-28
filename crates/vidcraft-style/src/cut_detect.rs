@@ -3,7 +3,7 @@
 //! Uses frame differencing with HSV histogram comparison to detect
 //! hard cuts and gradual transitions (dissolves, fades).
 
-use crate::video::{probe_video, Frame};
+use crate::video::{Frame, probe_video};
 use std::path::Path;
 
 /// A detected shot boundary.
@@ -44,12 +44,13 @@ pub fn detect_cuts(
     video_path: &Path,
     sample_interval_sec: f64,
 ) -> Result<CutAnalysis, CutDetectionError> {
-    let info = probe_video(video_path)
-        .map_err(|e| CutDetectionError::VideoError(e.to_string()))?;
+    let info = probe_video(video_path).map_err(|e| CutDetectionError::VideoError(e.to_string()))?;
 
     let total_duration = info.duration_sec;
     if total_duration <= 0.0 {
-        return Err(CutDetectionError::VideoError("Video has zero duration".into()));
+        return Err(CutDetectionError::VideoError(
+            "Video has zero duration".into(),
+        ));
     }
 
     // Sample frames at regular intervals
@@ -115,25 +116,16 @@ pub fn detect_cuts(
 }
 
 /// Extract a single frame at a given timestamp using FFmpeg.
-fn extract_single_frame(
-    video_path: &Path,
-    time_sec: f64,
-) -> Result<Frame, CutDetectionError> {
+fn extract_single_frame(video_path: &Path, time_sec: f64) -> Result<Frame, CutDetectionError> {
     use std::process::Command;
 
     // Use FFmpeg to extract a frame as raw RGB24
     let output = Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-ss", &format!("{:.3}", time_sec),
-            "-i",
-        ])
+        .args(["-y", "-ss", &format!("{:.3}", time_sec), "-i"])
         .arg(video_path.to_string_lossy().to_string())
         .args([
-            "-vframes", "1",
-            "-f", "rawvideo",
-            "-pix_fmt", "rgb24",
-            "-s", "320x240", // Small resolution for fast histogram computation
+            "-vframes", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s",
+            "320x240", // Small resolution for fast histogram computation
             "-",
         ])
         .output()
@@ -172,7 +164,7 @@ fn compute_hsv_histogram(frame: &Frame) -> Vec<Vec<u32>> {
     let v_bins = 3;
     let mut hist = vec![vec![0u32; v_bins * s_bins]; h_bins];
 
-    for chunk in frame.data.chunks_exact(3) {
+    for chunk in frame.data.as_chunks::<3>().0 {
         let r = chunk[0] as f64 / 255.0;
         let g = chunk[1] as f64 / 255.0;
         let b = chunk[2] as f64 / 255.0;

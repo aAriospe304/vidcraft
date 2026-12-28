@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/aAriospe304/vidcraft#readme
+    about: Setup, configuration, .style format, plugin SDK
+  - name: Q&A / ideas
+    url: https://github.com/aAriospe304/vidcraft/discussions
+    about: Ask questions and share your .style files
