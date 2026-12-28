@@ -29,6 +29,15 @@
   <a href="https://github.com/aAriospe304/vidcraft/releases/download/v0.1.0/demo-vidcraft-1080x1920.mp4">12 秒演示视频（mp4）</a></sub>
 </p>
 
+<p align="center">
+  <img src="docs/demo-beat.gif" alt="VidCraft 音乐卡点演示：切点全部落在拍上" width="300"/>
+</p>
+
+<p align="center">
+  <sub>音乐卡点：从 BGM 检测到 120 BPM，每 2 拍切一刀 —— <b>5/5 个切点踩在拍上</b>，
+  顶部的青色条每次重拍闪一下。<a href="docs/beat-sync.md">实现细节</a></sub>
+</p>
+
 **VidCraft** 是 Rust 编写的开源、离线优先的视频风格引擎。
 
 上传任意参考视频 → 提取出可移植的 `.style` 文件（5–50 KB JSON，12 维度风格档案）→

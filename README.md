@@ -30,6 +30,15 @@
   <a href="https://github.com/aAriospe304/vidcraft/releases/download/v0.1.0/demo-vidcraft-1080x1920.mp4">12 s demo video (mp4)</a></sub>
 </p>
 
+<p align="center">
+  <img src="docs/demo-beat.gif" alt="VidCraft beat sync demo: cuts land on the music's beat grid" width="300"/>
+</p>
+
+<p align="center">
+  <sub>Beat sync (卡点): 120 BPM detected from the music, cuts every 2 beats — <b>5/5 cut points on the beat</b>,
+  the cyan bar flashes on each beat. <a href="docs/beat-sync.md">how it works</a></sub>
+</p>
+
 **VidCraft** is an open-source, offline-first video style engine written in Rust.
 Feed it any reference video and it extracts a portable `.style` file (a 5–50 KB JSON
 style profile: rhythm, color, camera, transitions, typography, audio, composition,
