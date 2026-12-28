@@ -13,10 +13,19 @@ concurrency:
 jobs:
   test:
     name: test (${{ matrix.os }})
+    # macOS runners are intermittently unavailable on this account; that slot is
+    # optional so a cancelled macOS runner doesn't turn the whole workflow red.
+    continue-on-error: ${{ matrix.optional }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            optional: false
+          - os: windows-latest
+            optional: false
+          - os: macos-latest
+            optional: true
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
