@@ -26,12 +26,14 @@ jobs:
             target: x86_64-unknown-linux-gnu
             archive: vidcraft-linux-x64.tar.gz
             optional: false
-          # macos-14 arm64 is not a supported runner config on this account;
-          # macos-latest works (verified in CI).
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            archive: vidcraft-macos-arm64.tar.gz
-            optional: true
+          # macOS build disabled for now: the aarch64-apple-darwin job compiles for
+          # ~15 min then fails inside CI with no accessible log on this account.
+          # macOS users build from source (cargo build --release) — documented in
+          # the release notes. Re-enable when the log/failure is diagnosable.
+          # - os: macos-latest
+          #   target: aarch64-apple-darwin
+          #   archive: vidcraft-macos-arm64.tar.gz
+          #   optional: true
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5

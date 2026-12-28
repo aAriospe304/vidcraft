@@ -44,6 +44,8 @@ composites and exports a new video in the same style.
 
 ## Quick start
 
+**Prebuilt binaries:** [Releases](https://github.com/aAriospe304/vidcraft/releases) (Windows x64, Linux x64; macOS builds from source).
+
 **Requirements:** Rust 1.85+, FFmpeg 6+ (`ffmpeg`/`ffprobe` on `PATH`).
 
 ```bash
