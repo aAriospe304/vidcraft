@@ -86,3 +86,19 @@ bitrate_mbps = 6.0
 | **合计** | **$5-125** |
 
 > 大部分创作场景（日常 vlog、风景、技能类）仅需 LLM + 用户自拍素材，月费可控制在 $5-15。
+
+### Speech recognition (subtitles)
+
+`--transcribe` / `vidcraft transcribe` use the **LLM** provider block, because Whisper is exposed on the
+same OpenAI-compatible base URL:
+
+```toml
+[ai.llm]
+provider = "openai"
+api_key = "sk-…"
+base_url = "https://api.openai.com/v1"   # or your local faster-whisper / whisper.cpp server
+model = "whisper-1"                       # transcription model name
+```
+
+No extra key or section is required; if `api_key` is empty the command fails with a clear message and
+everything else keeps working offline.

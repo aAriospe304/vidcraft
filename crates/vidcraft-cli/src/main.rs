@@ -31,6 +31,8 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
+// clap builds its variants from CLI flags, so the size skew is inherent
+#[allow(clippy::large_enum_variant)]
 enum Commands {
     /// Extract a .style profile from a reference video
     Extract {
@@ -103,6 +105,33 @@ enum Commands {
         /// Print the cut plan and exit without rendering
         #[arg(long)]
         cut_list: bool,
+
+        /// Burn subtitles from a .srt file; its cue times also drive the cuts
+        #[arg(long)]
+        captions_file: Option<String>,
+
+        /// Transcribe --voiceover with the configured ASR endpoint, write
+        /// <output>.srt, and use it for the cuts + captions
+        #[arg(long)]
+        transcribe: bool,
+
+        /// Spoken language for --transcribe (e.g. zh, en)
+        #[arg(long)]
+        lang: Option<String>,
+    },
+
+    /// Transcribe an audio file to SubRip subtitles (Whisper-compatible API)
+    Transcribe {
+        /// Audio/video file to transcribe
+        audio: String,
+
+        /// Output .srt path (default: <audio>.srt)
+        #[arg(short, long)]
+        output: Option<String>,
+
+        /// Spoken language (e.g. zh, en). Omit for auto-detect
+        #[arg(long)]
+        lang: Option<String>,
     },
 
     /// Detect the beat grid (BPM + beat times) of a music track
@@ -196,8 +225,12 @@ enum Commands {
         output: String,
     },
 
-    /// Interact with the style marketplace
+    /// Interact with the style marketplace (or host one locally)
     Market {
+        /// Market API base URL used by the client commands
+        #[arg(long, default_value = "https://market.vidcraft.dev/api/v1")]
+        server: String,
+
         #[command(subcommand)]
         action: MarketAction,
     },
@@ -221,6 +254,20 @@ enum MarketAction {
     },
     /// Upload a style
     Upload { path: String },
+    /// Host a market from a directory of .style files
+    Serve {
+        /// Directory holding the .style files
+        #[arg(short, long, default_value = "market-styles/")]
+        dir: String,
+
+        /// Port to listen on
+        #[arg(short, long, default_value_t = 7766)]
+        port: u16,
+
+        /// Address to bind (127.0.0.1 keeps it local)
+        #[arg(long, default_value = "127.0.0.1")]
+        bind: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -340,6 +387,9 @@ async fn main() -> anyhow::Result<()> {
             snap,
             transcript,
             cut_list,
+            captions_file,
+            transcribe,
+            lang,
         } => {
             tracing::info!("Generating video: '{}' with style: {}", text, style);
 
@@ -351,6 +401,21 @@ async fn main() -> anyhow::Result<()> {
                 }
                 None => None,
             };
+
+            // --transcribe: turn the voiceover into an .srt next to the output and
+            // feed it to the planner (same code path as an externally made .srt).
+            let mut captions_file = captions_file;
+            if transcribe {
+                match voiceover.as_deref() {
+                    Some(v) => {
+                        let srt_path = std::path::Path::new(&output).with_extension("srt");
+                        transcribe_to_srt(&config, v, &srt_path, lang.as_deref())?;
+                        tracing::info!("Subtitles written: {}", srt_path.display());
+                        captions_file = Some(srt_path.to_string_lossy().to_string());
+                    }
+                    None => anyhow::bail!("--transcribe needs --voiceover <audio>"),
+                }
+            }
 
             // --cut-list: analyse, print the plan, render nothing.
             if cut_list {
@@ -374,6 +439,7 @@ async fn main() -> anyhow::Result<()> {
                 beats_per_cut,
                 snap_tolerance_sec: snap,
                 transcript,
+                captions_file,
             };
 
             let result = orchestrator.run(input).await?;
@@ -439,6 +505,21 @@ async fn main() -> anyhow::Result<()> {
 
         Commands::Serve { port } => {
             vidcraft_cli::web::serve(port, config).await?;
+        }
+
+        Commands::Transcribe {
+            audio,
+            output,
+            lang,
+        } => {
+            let out = output.unwrap_or_else(|| {
+                std::path::Path::new(&audio)
+                    .with_extension("srt")
+                    .to_string_lossy()
+                    .to_string()
+            });
+            transcribe_to_srt(&config, &audio, std::path::Path::new(&out), lang.as_deref())?;
+            println!("Subtitles written: {}", out);
         }
 
         Commands::Beats { audio, all } => {
@@ -560,9 +641,13 @@ async fn main() -> anyhow::Result<()> {
             );
         }
 
-        Commands::Market { action } => {
-            let client = vidcraft_market::MarketClient::new("https://market.vidcraft.dev/api/v1");
+        Commands::Market { server, action } => {
+            let client = vidcraft_market::MarketClient::new(server.clone());
             match action {
+                MarketAction::Serve { dir, port, bind } => {
+                    vidcraft_cli::market_server::serve(&bind, port, std::path::PathBuf::from(dir))
+                        .await?;
+                }
                 MarketAction::Search { query } => {
                     let results = client.search(&query, None, 20).await?;
                     println!("Found {} styles:", results.len());
@@ -775,4 +860,66 @@ fn plan_to_json(plan: &vidcraft_beat::EditPlan) -> serde_json::Value {
             "start": c.start, "end": c.end, "text": c.text,
         })).collect::<Vec<_>>(),
     })
+}
+
+/// Transcribe an audio file and write SubRip subtitles.
+fn transcribe_to_srt(
+    config: &vidcraft_core::VidCraftConfig,
+    audio: &str,
+    out: &std::path::Path,
+    lang: Option<&str>,
+) -> anyhow::Result<()> {
+    let gateway = vidcraft_ai_gateway::AiGateway::new(config.ai.clone());
+    if !gateway.transcribe_available() {
+        anyhow::bail!(
+            "speech recognition needs an LLM API key: set ai.llm.api_key in ~/.vidcraft/config.toml \
+             (any OpenAI-compatible /audio/transcriptions endpoint works via ai.llm.base_url)"
+        );
+    }
+    let rt = tokio::runtime::Runtime::new()?;
+    let transcript = rt
+        .block_on(gateway.transcribe_audio(std::path::Path::new(audio), lang))
+        .map_err(|e| anyhow::anyhow!("transcription failed: {e}"))?;
+
+    // Providers that only return plain text get evenly spread cues so the result
+    // is still a valid, usable subtitle file.
+    let (probe_duration, cues) = if transcript.segments.iter().all(|s| s.end <= s.start) {
+        let duration = vidcraft_beat::beats(audio)
+            .map(|g| g.duration_sec)
+            .unwrap_or(0.0);
+        let per = if transcript.segments.is_empty() {
+            0.0
+        } else {
+            duration / transcript.segments.len() as f64
+        };
+        let cues = transcript
+            .segments
+            .iter()
+            .enumerate()
+            .map(|(i, s)| vidcraft_beat::SubtitleCue {
+                start: i as f64 * per,
+                end: (i + 1) as f64 * per,
+                text: s.text.clone(),
+            })
+            .collect::<Vec<_>>();
+        (duration, cues)
+    } else {
+        let cues = transcript
+            .segments
+            .iter()
+            .map(|s| vidcraft_beat::SubtitleCue {
+                start: s.start,
+                end: s.end,
+                text: s.text.clone(),
+            })
+            .collect::<Vec<_>>();
+        (0.0, cues)
+    };
+    let _ = probe_duration;
+
+    if cues.is_empty() {
+        anyhow::bail!("transcription produced no cues");
+    }
+    std::fs::write(out, vidcraft_beat::to_srt(&cues))?;
+    Ok(())
 }

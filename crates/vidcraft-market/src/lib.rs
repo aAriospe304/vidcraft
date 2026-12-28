@@ -5,6 +5,30 @@
 
 use vidcraft_core::style::StyleProfile;
 
+/// Build an HTTP client that never routes loopback URLs through a system proxy.
+///
+/// On Windows a system-wide proxy (Clash and friends) otherwise turns every
+/// `http://127.0.0.1:7766` call into a 502.
+pub(crate) fn http_client_for(base_url: &str) -> reqwest::Client {
+    let host = base_url
+        .split("://")
+        .nth(1)
+        .unwrap_or(base_url)
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("");
+    let loopback = host == "localhost" || host == "[::1]" || host.starts_with("127.");
+    let builder = reqwest::Client::builder();
+    if loopback {
+        builder.no_proxy().build().unwrap_or_default()
+    } else {
+        builder.build().unwrap_or_default()
+    }
+}
+
 /// Client for the VidCraft Style Market.
 pub struct MarketClient {
     api_base_url: String,
@@ -31,10 +55,9 @@ pub struct StyleListing {
 impl MarketClient {
     /// Create a new market client.
     pub fn new(api_base_url: impl Into<String>) -> Self {
-        Self {
-            api_base_url: api_base_url.into(),
-            http: reqwest::Client::new(),
-        }
+        let api_base_url: String = api_base_url.into();
+        let http = http_client_for(&api_base_url);
+        Self { api_base_url, http }
     }
 
     /// Search for styles by query string.

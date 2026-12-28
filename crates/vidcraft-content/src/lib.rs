@@ -90,6 +90,7 @@ impl StoryboardPlanner {
                             time_sec: c.time_sec,
                             animation: c.animation,
                             content: c.content,
+                            duration_sec: None,
                         })
                         .collect(),
                     subtitle_text: s.subtitle_text,
@@ -132,6 +133,7 @@ impl StoryboardPlanner {
                         time_sec: 0.5,
                         animation: "title_fade_in".into(),
                         content: creative_text.to_string(),
+                        duration_sec: None,
                     }]
                 } else {
                     vec![]

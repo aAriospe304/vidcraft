@@ -19,9 +19,11 @@
 
 pub mod analysis;
 pub mod plan;
+pub mod srt;
 
 pub use analysis::{BeatError, BeatGrid, SpeechTrack};
 pub use plan::{Caption, EditPlan, PlanOptions, PlanSource, ShotSpan};
+pub use srt::{SubtitleCue, parse_srt, to_srt};
 
 /// Convenience: analyse a music track for its beat grid.
 pub fn beats(path: impl AsRef<std::path::Path>) -> Result<BeatGrid, BeatError> {
@@ -31,4 +33,11 @@ pub fn beats(path: impl AsRef<std::path::Path>) -> Result<BeatGrid, BeatError> {
 /// Convenience: analyse a voiceover track for its speech spans.
 pub fn speech(path: impl AsRef<std::path::Path>) -> Result<SpeechTrack, BeatError> {
     analysis::detect_speech(path.as_ref())
+}
+
+/// Read a `.srt` file into cues.
+pub fn read_srt(path: impl AsRef<std::path::Path>) -> Result<Vec<SubtitleCue>, BeatError> {
+    let raw = std::fs::read_to_string(path.as_ref())
+        .map_err(|e| BeatError::Io(format!("{}: {e}", path.as_ref().display())))?;
+    Ok(parse_srt(&raw))
 }

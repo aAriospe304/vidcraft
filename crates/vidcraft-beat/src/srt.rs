@@ -1,0 +1,257 @@
+//! SubRip (.srt) parsing and writing, plus phrase-driven planning.
+//!
+//! A creator can bring subtitles from anywhere (CapCut, Premiere, a whisper run,
+//! a hand-written file) and VidCraft will cut the picture to those phrase times —
+//! so "voiceover pacing" works even without any ASR at all.
+
+use crate::analysis::{BeatGrid, SpeechTrack};
+use crate::plan::{EditPlan, PlanOptions, PlanSource};
+
+/// One subtitle cue.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SubtitleCue {
+    /// Start time in seconds.
+    pub start: f64,
+    /// End time in seconds.
+    pub end: f64,
+    /// Cue text (may contain line breaks).
+    pub text: String,
+}
+
+/// Parse a SubRip file.
+///
+/// Tolerant on purpose: accepts `HH:MM:SS,mmm` and `HH:MM:SS.mmm`, skips the
+/// numeric index lines, keeps multi-line text, and drops malformed blocks.
+pub fn parse_srt(input: &str) -> Vec<SubtitleCue> {
+    let normalized = input.replace("\r\n", "\n").replace('\r', "\n");
+    let mut cues = Vec::new();
+    let mut block: Vec<&str> = Vec::new();
+
+    for line in normalized.lines().chain(std::iter::once("")) {
+        if line.trim().is_empty() {
+            if let Some(cue) = parse_block(&block) {
+                cues.push(cue);
+            }
+            block.clear();
+            continue;
+        }
+        block.push(line);
+    }
+
+    cues.sort_by(|a, b| a.start.total_cmp(&b.start));
+    cues
+}
+
+fn parse_block(lines: &[&str]) -> Option<SubtitleCue> {
+    if lines.is_empty() {
+        return None;
+    }
+    // optional numeric index
+    let mut idx = 0;
+    if lines[0].trim().parse::<u32>().is_ok() {
+        idx = 1;
+    }
+    let time_line = lines.get(idx)?;
+    let (start, end) = parse_time_line(time_line)?;
+    let text = lines
+        .get(idx + 1..)
+        .unwrap_or(&[])
+        .iter()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if text.is_empty() {
+        return None;
+    }
+    Some(SubtitleCue {
+        start,
+        end: end.max(start + 0.05),
+        text,
+    })
+}
+
+fn parse_time_line(line: &str) -> Option<(f64, f64)> {
+    let (a, b) = line.split_once("-->")?;
+    Some((parse_timestamp(a)?, parse_timestamp(b)?))
+}
+
+fn parse_timestamp(raw: &str) -> Option<f64> {
+    let s = raw.trim().replace(',', ".");
+    // HH:MM:SS.mmm
+    let parts: Vec<&str> = s.split(':').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let h: f64 = parts[0].trim().parse().ok()?;
+    let m: f64 = parts[1].trim().parse().ok()?;
+    let sec: f64 = parts[2].trim().parse().ok()?;
+    Some(h * 3600.0 + m * 60.0 + sec)
+}
+
+fn format_timestamp(t: f64) -> String {
+    let t = t.max(0.0);
+    let total_ms = (t * 1000.0).round() as u64;
+    let ms = total_ms % 1000;
+    let total_s = total_ms / 1000;
+    let s = total_s % 60;
+    let m = (total_s / 60) % 60;
+    let h = total_s / 3600;
+    format!("{h:02}:{m:02}:{s:02},{ms:03}")
+}
+
+/// Render cues as SubRip.
+pub fn to_srt(cues: &[SubtitleCue]) -> String {
+    let mut out = String::new();
+    for (i, cue) in cues.iter().enumerate() {
+        out.push_str(&format!(
+            "{}\n{} --> {}\n{}\n\n",
+            i + 1,
+            format_timestamp(cue.start),
+            format_timestamp(cue.end),
+            cue.text
+        ));
+    }
+    out
+}
+
+impl SpeechTrack {
+    /// Build a speech track directly from known phrase times (e.g. subtitles),
+    /// bypassing voice-activity detection entirely.
+    pub fn from_phrases(phrases: &[(f64, f64)]) -> Self {
+        let mut spans: Vec<(f64, f64)> = phrases
+            .iter()
+            .copied()
+            .filter(|(s, e)| e > s && *s >= 0.0)
+            .collect();
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        let mut merged: Vec<(f64, f64)> = Vec::new();
+        for (s, e) in spans {
+            match merged.last_mut() {
+                Some(last) if s <= last.1 + 0.05 => last.1 = last.1.max(e),
+                _ => merged.push((s, e)),
+            }
+        }
+
+        let speech_sec: f64 = merged.iter().map(|(s, e)| e - s).sum();
+        let duration = merged.last().map(|(_, e)| *e).unwrap_or(0.0);
+        let mut longest_gap = 0f64;
+        let mut cursor = 0f64;
+        for (s, e) in &merged {
+            longest_gap = longest_gap.max((s - cursor).max(0.0));
+            cursor = *e;
+        }
+        longest_gap = longest_gap.max((duration - cursor).max(0.0));
+
+        Self {
+            speech_ratio: if duration > 0.0 {
+                speech_sec / duration
+            } else {
+                0.0
+            },
+            speech_sec,
+            duration_sec: duration,
+            longest_gap_sec: longest_gap,
+            spans: merged,
+        }
+    }
+}
+
+/// Plan cuts from known subtitle cues: kills the VAD step and takes the caption
+/// text verbatim from the file, so burned-in subtitles match what the creator wrote.
+pub fn plan_from_cues(
+    cues: &[SubtitleCue],
+    grid: Option<&BeatGrid>,
+    opts: &PlanOptions,
+) -> EditPlan {
+    if cues.is_empty() {
+        return EditPlan {
+            source: PlanSource::None,
+            notes: vec!["subtitle file had no usable cues".into()],
+            ..Default::default()
+        };
+    }
+    let phrases: Vec<(f64, f64)> = cues.iter().map(|c| (c.start, c.end)).collect();
+    let track = SpeechTrack::from_phrases(&phrases);
+    let mut options = opts.clone();
+    // When music drives the edit, give cue boundaries the same wider snap window
+    // the hybrid planner uses, so subtitle-driven cuts also land on the beat.
+    if let Some(grid) = grid.filter(|g| g.is_usable()) {
+        options.snap_tolerance_sec = options
+            .snap_tolerance_sec
+            .max(grid.interval_sec * 0.35)
+            .min(0.30);
+    }
+    options.transcript = cues.iter().map(|c| c.text.replace('\n', " ")).collect();
+
+    // Give the plan the subtitle end time when the caller did not ask for one.
+    if options.duration_sec.is_none() {
+        options.duration_sec = Some(track.duration_sec);
+    }
+    crate::plan::plan_voice(&track, grid, &options)
+}
+
+/// Convenience: the cue list as `(start, end, text)` triples, in order.
+pub fn cue_phrases(cues: &[SubtitleCue]) -> Vec<(f64, f64, String)> {
+    cues.iter()
+        .map(|c| (c.start, c.end, c.text.clone()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SRT: &str = "1\r\n00:00:00,500 --> 00:00:01,800\r\n先热锅\r\n\r\n2\r\n00:00:02,400 --> 00:00:04,000\r\n再下油\r\n第二行\r\n\r\n3\r\n00:00:05,000 --> 00:00:06,000\r\n最后翻炒\r\n";
+
+    #[test]
+    fn parses_cues_with_crlf_and_multiline() {
+        let cues = parse_srt(SRT);
+        assert_eq!(cues.len(), 3);
+        assert!((cues[0].start - 0.5).abs() < 1e-6);
+        assert!((cues[0].end - 1.8).abs() < 1e-6);
+        assert_eq!(cues[0].text, "先热锅");
+        assert_eq!(cues[1].text, "再下油\n第二行");
+        assert!((cues[2].start - 5.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn parses_dot_milliseconds_and_missing_index() {
+        let srt = "00:00:01.250 --> 00:00:02.000\nhi\n";
+        let cues = parse_srt(srt);
+        assert_eq!(cues.len(), 1);
+        assert!((cues[0].start - 1.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn roundtrips_through_to_srt() {
+        let cues = parse_srt(SRT);
+        let rendered = to_srt(&cues);
+        let again = parse_srt(&rendered);
+        assert_eq!(cues, again);
+    }
+
+    #[test]
+    fn builds_speech_track_from_phrases() {
+        let track = SpeechTrack::from_phrases(&[(0.5, 1.8), (2.4, 4.0)]);
+        assert_eq!(track.spans.len(), 2);
+        assert!((track.speech_sec - 2.9).abs() < 1e-6);
+        assert!((track.longest_gap_sec - 0.6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn plan_from_cues_uses_caption_text() {
+        let cues = parse_srt(SRT);
+        let plan = plan_from_cues(&cues, None, &PlanOptions::default());
+        assert_eq!(plan.source, PlanSource::Voice);
+        let texts: Vec<&str> = plan
+            .captions
+            .iter()
+            .map(|c| c.text.as_str())
+            .filter(|t| !t.is_empty())
+            .collect();
+        assert_eq!(texts, vec!["先热锅", "再下油 第二行", "最后翻炒"]);
+        assert!(plan.shots.len() >= 3, "{:?}", plan.shots);
+    }
+}

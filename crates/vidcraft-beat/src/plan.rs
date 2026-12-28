@@ -41,7 +41,7 @@ pub struct Caption {
 }
 
 /// What drove the cut positions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PlanSource {
     /// Cuts on the music beat grid.
     Beats,
@@ -50,11 +50,12 @@ pub enum PlanSource {
     /// Voice boundaries snapped to the beat grid, gaps filled on beats.
     Hybrid,
     /// Neither input was usable; the caller should fall back to defaults.
+    #[default]
     None,
 }
 
 /// A complete, renderable edit plan.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct EditPlan {
     /// Total duration the plan covers.
     pub duration_sec: f64,

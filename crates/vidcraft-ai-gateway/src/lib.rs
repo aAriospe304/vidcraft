@@ -39,6 +39,26 @@ pub struct ImageGenResponse {
     pub revised_prompt: Option<String>,
 }
 
+/// One transcribed phrase, with timings when the provider reports them.
+#[derive(Debug, Clone)]
+pub struct TranscriptSegment {
+    /// Start time in seconds.
+    pub start: f64,
+    /// End time in seconds.
+    pub end: f64,
+    /// Transcribed text.
+    pub text: String,
+}
+
+/// Result of an ASR request.
+#[derive(Debug, Clone)]
+pub struct TranscriptResponse {
+    /// Phrases in order.
+    pub segments: Vec<TranscriptSegment>,
+    /// Language reported by the provider, when known.
+    pub language: Option<String>,
+}
+
 /// Result of a TTS request.
 #[derive(Debug, Clone)]
 pub struct TtsResponse {
@@ -46,12 +66,46 @@ pub struct TtsResponse {
     pub format: String,
 }
 
+/// Build the shared HTTP client.
+///
+/// If any configured endpoint points at loopback (a local Ollama / Open WebUI /
+/// whisper server), proxy bypass is enabled: on Windows a system-wide proxy
+/// (Clash & co.) otherwise turns `http://127.0.0.1:…` into a 502.
+fn build_http_client(config: &AiConfig) -> reqwest::Client {
+    // TTS and video providers use hard-coded hosted endpoints, so only the LLM and
+    // image base URLs can point at loopback today.
+    let bases = [
+        config.llm.base_url.as_deref(),
+        config.image.base_url.as_deref(),
+    ];
+    let loopback = bases.iter().flatten().any(|b| {
+        let host = b
+            .split("://")
+            .nth(1)
+            .unwrap_or(b)
+            .split('/')
+            .next()
+            .unwrap_or("")
+            .split(':')
+            .next()
+            .unwrap_or("");
+        host == "localhost" || host == "[::1]" || host.starts_with("127.")
+    });
+    let builder = reqwest::Client::builder();
+    if loopback {
+        builder.no_proxy().build().unwrap_or_default()
+    } else {
+        builder.build().unwrap_or_default()
+    }
+}
+
 impl AiGateway {
     /// Create a new gateway with the given AI configuration.
     pub fn new(config: AiConfig) -> Self {
+        let http_client = build_http_client(&config);
         Self {
             config,
-            http_client: reqwest::Client::new(),
+            http_client,
         }
     }
 
@@ -71,6 +125,14 @@ impl AiGateway {
 
     pub fn tts_available(&self) -> bool {
         !self.config.tts.api_key.is_empty() || self.config.tts.provider == "edge"
+    }
+
+    /// Whether speech recognition is configured.
+    ///
+    /// ASR rides on the same OpenAI-compatible endpoint as the LLM (Whisper /
+    /// `/audio/transcriptions`), so no extra key is needed.
+    pub fn transcribe_available(&self) -> bool {
+        !self.config.llm.api_key.is_empty() || self.config.llm.provider == "local"
     }
 
     // ── LLM Chat Completions ───────────────────────────────────
@@ -319,6 +381,116 @@ impl AiGateway {
     }
 
     // ── TTS ────────────────────────────────────────────────────
+
+    /// Transcribe an audio file into timestamped phrases (Whisper-compatible).
+    ///
+    /// Used for `vidcraft transcribe` and `generate --transcribe`, so a creator's
+    /// voiceover can become subtitles and phrase-aligned cuts without touching a
+    /// video editor.
+    pub async fn transcribe_audio(
+        &self,
+        audio_path: &std::path::Path,
+        language: Option<&str>,
+    ) -> Result<TranscriptResponse, AiGatewayError> {
+        if !self.transcribe_available() {
+            return Err(AiGatewayError::ProviderNotConfigured("asr".into()));
+        }
+
+        let bytes = std::fs::read(audio_path)
+            .map_err(|e| AiGatewayError::ApiError(format!("read {}: {e}", audio_path.display())))?;
+        let file_name = audio_path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "audio.wav".into());
+
+        let part = reqwest::multipart::Part::bytes(bytes)
+            .file_name(file_name)
+            .mime_str("application/octet-stream")
+            .map_err(|e| AiGatewayError::ApiError(format!("multipart: {e}")))?;
+        let mut form = reqwest::multipart::Form::new()
+            .part("file", part)
+            .text("model", self.config.llm.model.clone())
+            .text("response_format", "verbose_json");
+        if let Some(lang) = language.filter(|l| !l.is_empty()) {
+            form = form.text("language", lang.to_string());
+        }
+
+        let base = self
+            .config
+            .llm
+            .base_url
+            .clone()
+            .unwrap_or_else(|| "https://api.openai.com/v1".into());
+        let url = format!("{}/audio/transcriptions", base.trim_end_matches('/'));
+
+        let resp = self
+            .http_client
+            .post(&url)
+            .bearer_auth(&self.config.llm.api_key)
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|e| AiGatewayError::ApiError(format!("asr request: {e}")))?;
+
+        let status = resp.status();
+        let body = resp
+            .text()
+            .await
+            .map_err(|e| AiGatewayError::ApiError(format!("asr body: {e}")))?;
+        if !status.is_success() {
+            return Err(AiGatewayError::ApiError(format!(
+                "asr HTTP {}: {}",
+                status,
+                body.chars().take(400).collect::<String>()
+            )));
+        }
+
+        let json: serde_json::Value = serde_json::from_str(&body)
+            .map_err(|e| AiGatewayError::ApiError(format!("asr json: {e}")))?;
+
+        let mut segments = Vec::new();
+        if let Some(arr) = json.get("segments").and_then(|s| s.as_array()) {
+            for seg in arr {
+                let start = seg.get("start").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let end = seg
+                    .get("end")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(start + 1.0);
+                let text = seg
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                if !text.is_empty() {
+                    segments.push(TranscriptSegment { start, end, text });
+                }
+            }
+        }
+        // Providers that only return plain text: keep it as one segment so the
+        // caller can still caption, even without timings.
+        if segments.is_empty()
+            && let Some(text) = json.get("text").and_then(|v| v.as_str())
+            && !text.trim().is_empty()
+        {
+            segments.push(TranscriptSegment {
+                start: 0.0,
+                end: 0.0,
+                text: text.trim().to_string(),
+            });
+        }
+        if segments.is_empty() {
+            return Err(AiGatewayError::ApiError("asr returned no text".into()));
+        }
+
+        Ok(TranscriptResponse {
+            segments,
+            language: json
+                .get("language")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+        })
+    }
 
     /// Generate speech from text using the configured TTS provider.
     pub async fn text_to_speech(&self, text: &str) -> Result<TtsResponse, AiGatewayError> {

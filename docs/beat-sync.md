@@ -82,7 +82,32 @@ vidcraft generate "沉浸式下厨" -s styles/C1ImmersiveCooking.style \
 
 优先级：CLI / API 参数 > `.style` > 内置默认。
 
-## 4. 音频混音
+## 4. 字幕：三种来源
+
+| 来源 | 命令 | 说明 |
+|---|---|---|
+| 你自己写的字幕文件 | `--captions-file subs.srt` | **完全离线**。SRT 的每条 cue 时间直接当作断句边界（有 BGM 时会吸到拍点），文字原样烧进成片 |
+| 自动听写 | `--transcribe --voiceover take.wav [--lang zh]` | 调 OpenAI 兼容的 `/audio/transcriptions`（Whisper），先写 `<output>.srt` 再走上面那条路径 |
+| 不写字幕 | 只给 `--voiceover` | 用 VAD 断句驱动剪辑，但不烧字幕 |
+
+```bash
+# 只做听写：拿到 SRT，之后可以手动改错别字再出片
+vidcraft transcribe take1.wav -o take1.srt --lang zh
+
+# 一条龙：听写 → 剪辑计划 → 卡点 → 烧字幕
+vidcraft generate "沉浸式下厨" -s styles/C1ImmersiveCooking.style -o out.mp4 \
+  --materials a.mp4 b.mp4 --voiceover take1.wav --bgm music.mp3 \
+  --beats-per-cut 4 --transcribe --lang zh
+```
+
+字幕渲染走动画层：`edit_plan.captions` 生成 `subtitle_hold` 元素，锚定在画面底部
+（`y=h-text_h-56`，半透明黑底 `black@0.62`），窗口严格等于 cue 区间；卡点吸附会
+**跳过字幕 cue**，所以字幕不会跟着节拍抖动。
+
+预设自带的占位文案（`标题` / `日期` / `地点` / `剪辑` 之类）会被替换成视频主题、
+当天日期或直接丢弃重复项 —— 不会出现「标题 日期 剪辑」叠在一起的原始模板感。
+
+## 5. 音频混音
 
 * 有配音 + 有 BGM：BGM 音量取 `style.audio.bgm.volume_db`（默认 −18 dB），
   再用 FFmpeg `sidechaincompress`（threshold 0.03、attack 15 ms、release 320 ms、
@@ -93,7 +118,7 @@ vidcraft generate "沉浸式下厨" -s styles/C1ImmersiveCooking.style \
 实测（合成素材，120 BPM 音乐 + 3 段配音）：
 人声段 −23.5 dB，停顿段 −37.0 dB —— 人声清晰、BGM 只在空档里露头。
 
-## 5. Web UI / API
+## 6. Web UI / API
 
 `vidcraft serve` 的生成表单新增：背景音乐、配音录音、音乐卡点开关、每几拍切一次、字幕多行输入。
 `POST /api/generate` 接受同样的字段，并在响应里返回 `edit_plan`（JSON），前端会显示「几个镜头 / 几个切点在拍上」。
@@ -111,10 +136,13 @@ vidcraft generate "沉浸式下厨" -s styles/C1ImmersiveCooking.style \
 }
 ```
 
-## 6. 边界与已知限制
+## 7. 边界与已知限制
 
 * 拍点检测假设**速度稳定**；变速 / 自由节奏的音乐（古典、部分 lo-fi）会给出弱置信度，此时自动退回按断句或默认节奏剪。
-* 只有**人声区间**（VAD），不做语音识别 —— 字幕文本来自 `--line` / `transcript`，不是自动听写。
-  （自动听写需要 ASR 服务，属于 roadmap。）
+* 不配 Key 时没有自动听写：字幕文本来自 `--line`、`--captions-file` 或 `transcript`。
+  配上 LLM Key 后 `--transcribe` 会走 Whisper 兼容接口（`ai.llm.base_url` 指哪用哪，
+  本地 faster-whisper / whisper.cpp server 同样可用）。
+* 听写质量取决于录音：背景噪声大、多人抢话时句子切分会变碎，建议先 `vidcraft transcribe` 出 SRT
+  手动校对再出片。
 * 卡点切分不改变素材本身的运动；镜头内「运镜」仍沿用已有能力，不做光流重定时。
 * 极端 BPM（< 54 或 > 175）会被折进音乐区间，可能与原曲的实际计拍不同，此时用 `--beats-per-cut` 反向校正即可。

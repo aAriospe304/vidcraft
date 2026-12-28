@@ -46,6 +46,9 @@ template structure, blogger type, mood, branding, platform). Then give it one se
 and it plans a storyboard, curates materials, builds an animation timeline, grades,
 composites and exports a new video in the same style.
 
+- 📝 **Subtitles that follow the voice** — burn a `.srt` you already have (fully offline: its cue
+  times become the cut points, snapped to the beat when music is present), or let `--transcribe`
+  run Whisper-compatible speech recognition first and write the `.srt` for you.
 - 🥁 **Beat sync + your own voiceover** (卡点) — feed footage, your recorded voiceover and a music
   track: VidCraft detects the tempo/beat grid, cuts the picture **on the beat**, snaps caption
   windows to your spoken phrases, ducks the music under the voice and pulses animations on
@@ -57,6 +60,9 @@ composites and exports a new video in the same style.
 - 🎞 **29 animation preset packs** — text, data widgets, stickers, progress bars, transitions, with keyframe easing (bounce/elastic/spring/cubic-bezier).
 - 🏭 **Mass production** — extract a template structure from a video, fill it from a text list, batch-render.
 - 🧩 **Style mixing** — combine the color of one `.style` with the rhythm of another.
+- 🏪 **Style market** — `vidcraft market serve` turns a folder of `.style` files into a searchable
+  market (`/api/v1/styles`), and `vidcraft market search|download|upload --server …` is the client.
+  No external service, no account. See [`docs/market.md`](docs/market.md).
 - 🔌 **WASM plugins** — custom analyzers/animation/transitions/exporters running in a wasmtime sandbox (fuel-metered, 64 MB memory cap, zero imports).
 - 🖥 **Web UI + desktop** — `vidcraft serve` gives a local browser UI; `desktop/` wraps the same UI in a Tauri v2 native window.
 - 📤 **6 export targets** — Douyin, Bilibili, Xiaohongshu, WeChat Video, YouTube, Instagram (resolution/codec/bitrate presets).

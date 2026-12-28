@@ -11,4 +11,8 @@ pub struct AnimationCue {
     pub animation: String,
     /// The text or data content for the animation element.
     pub content: String,
+    /// How long the element stays on screen, in seconds. `None` keeps the
+    /// preset default (entrance + 2 s hold + exit).
+    #[serde(default)]
+    pub duration_sec: Option<f64>,
 }

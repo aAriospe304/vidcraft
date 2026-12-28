@@ -576,7 +576,15 @@ fn apply_animation_overlay(
     for el in &timeline.elements {
         let start = el.keyframes.entrance.start_sec.max(0.0);
         let end = el.keyframes.exit.start_sec + el.keyframes.exit.duration_sec;
-        let content = escape_drawtext(&el.content);
+        let drawable: String = el
+            .content
+            .chars()
+            .filter(|c| {
+                let cp = *c as u32;
+                cp <= 0xFFFF && !(0x1F000..=0x1FAFF).contains(&cp)
+            })
+            .collect();
+        let content = escape_drawtext(&drawable);
         if content.trim().is_empty() {
             continue;
         }
@@ -589,9 +597,28 @@ fn apply_animation_overlay(
             format!("#{}", color)
         };
 
+        // Subtitles are anchored to the bottom edge; every other element keeps
+        // its keyframed relative position.
+        let (x_expr, y_expr, box_color, box_border) =
+            if matches!(el.element_type, vidcraft_animation::ElementType::Subtitle) {
+                (
+                    "(w-text_w)/2".to_string(),
+                    "h-text_h-56".to_string(),
+                    "black@0.62",
+                    10,
+                )
+            } else {
+                (
+                    "(w-text_w)/2".to_string(),
+                    format!("h*{:.3}", el.keyframes.entrance.to_state.y.clamp(0.0, 0.9)),
+                    "black@0.35",
+                    8,
+                )
+            };
+
         filters.push(format!(
-            "drawtext={}text='{}':fontcolor={}:fontsize={}:x=(w-text_w)/2:y=h*{}:enable='between(t,{:.2},{:.2})':box=1:boxcolor=black@0.35:boxborderw=8",
-            font_prefix, content, color, fontsize, el.keyframes.entrance.to_state.y.clamp(0.0, 0.9), start, end
+            "drawtext={}text='{}':fontcolor={}:fontsize={}:x={}:y={}:enable='between(t,{:.2},{:.2})':box=1:boxcolor={}:boxborderw={}",
+            font_prefix, content, color, fontsize, x_expr, y_expr, start, end, box_color, box_border
         ));
     }
 

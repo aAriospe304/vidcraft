@@ -164,6 +164,28 @@ impl PipelineOrchestrator {
             vidcraft_animation::presets::preset_for_blogger_code(&style.blogger_type.primary)
                 .unwrap_or_else(vidcraft_animation::presets::default_preset);
         let mut all_cues = build_timeline_cues(&storyboard, preset);
+
+        // Subtitle cues come straight from the plan, so the burned text matches
+        // the spoken phrase windows exactly (a .srt, an ASR run or the VAD).
+        if let Some(plan) = edit_plan.as_ref() {
+            let mut subs = 0usize;
+            for cap in &plan.captions {
+                let text = cap.text.trim();
+                if text.is_empty() || cap.end <= cap.start {
+                    continue;
+                }
+                all_cues.push(vidcraft_core::AnimationCue {
+                    time_sec: cap.start,
+                    animation: "subtitle_hold".into(),
+                    content: text.to_string(),
+                    duration_sec: Some((cap.end - cap.start).max(0.4)),
+                });
+                subs += 1;
+            }
+            if subs > 0 {
+                messages.push(format!("{subs} subtitle cue(s) burned from the plan"));
+            }
+        }
         // Beat-sync also drives the animation: every cue slides onto the nearest
         // beat so text pops with the music instead of drifting.
         if style.rhythm.beat_sync.pulse
@@ -435,10 +457,38 @@ impl PipelineOrchestrator {
             None => None,
         };
 
+        // A subtitle file wins: its cue times are already what the creator wants
+        // the picture and the captions to follow.
+        let cues = match input.captions_file.as_deref().map(Path::new) {
+            Some(path) => match vidcraft_beat::read_srt(path) {
+                Ok(cues) if !cues.is_empty() => {
+                    messages.push(format!(
+                        "Subtitles: {} cues from {}",
+                        cues.len(),
+                        path.display()
+                    ));
+                    Some(cues)
+                }
+                Ok(_) => {
+                    messages.push(format!(
+                        "Subtitle file {} has no usable cues",
+                        path.display()
+                    ));
+                    None
+                }
+                Err(e) => {
+                    messages.push(format!("Subtitle file failed to load: {e}"));
+                    None
+                }
+            },
+            None => None,
+        };
+
         let duration = input
             .target_duration_sec
             .or_else(|| grid.as_ref().map(|g| g.duration_sec))
             .or_else(|| speech.as_ref().map(|s| s.duration_sec))
+            .or_else(|| cues.as_ref().and_then(|c| c.last().map(|x| x.end)))
             .unwrap_or(target_duration);
 
         let opts = vidcraft_beat::PlanOptions {
@@ -453,11 +503,12 @@ impl PipelineOrchestrator {
             transcript: input.transcript.clone(),
         };
 
-        let plan = match (grid.as_ref(), speech.as_ref()) {
-            (Some(g), Some(s)) => vidcraft_beat::plan::plan_hybrid(g, s, &opts),
-            (Some(g), None) => vidcraft_beat::plan::plan_beats(g, &opts),
-            (None, Some(s)) => vidcraft_beat::plan::plan_voice(s, None, &opts),
-            (None, None) => return (None, grid),
+        let plan = match (cues.as_ref(), grid.as_ref(), speech.as_ref()) {
+            (Some(cues), grid, _) => vidcraft_beat::srt::plan_from_cues(cues, grid, &opts),
+            (None, Some(g), Some(s)) => vidcraft_beat::plan::plan_hybrid(g, s, &opts),
+            (None, Some(g), None) => vidcraft_beat::plan::plan_beats(g, &opts),
+            (None, None, Some(s)) => vidcraft_beat::plan::plan_voice(s, None, &opts),
+            (None, None, None) => return (None, grid),
         };
         (Some(plan), grid)
     }
@@ -518,16 +569,25 @@ fn build_timeline_cues(
 ) -> Vec<vidcraft_core::AnimationCue> {
     let mut cues = Vec::new();
     let mut cursor = 0.0f64;
+    // Placeholders are substituted once: the second "标题" of the same shot would
+    // otherwise render the identical string right underneath the first.
+    let mut used: Vec<String> = Vec::new();
 
     for shot in &storyboard.shots {
+        used.clear();
         if shot.animation_cues.is_empty() {
             let n = preset.elements.len().max(1) as f64;
             for (i, el) in preset.elements.iter().enumerate() {
                 let rel = ((i as f64 + 0.5) / n) * shot.duration_sec * 0.8;
+                // Preset elements carry placeholder copy ("标题"/"Title"); replace
+                // it with the video's own subject so the render is never generic.
+                let content =
+                    substitute_preset_text(el.animation, el.content, storyboard, &mut used);
                 cues.push(vidcraft_core::AnimationCue {
                     time_sec: cursor + rel.min((shot.duration_sec - 0.6).max(0.0)),
                     animation: el.animation.to_string(),
-                    content: el.content.to_string(),
+                    content,
+                    duration_sec: None,
                 });
             }
         } else {
@@ -681,6 +741,9 @@ fn snap_cues_to_beats(
     let tol = tolerance_sec.max(0.02);
     let mut moved = 0usize;
     for cue in cues.iter_mut() {
+        if cue.animation.contains("subtitle") {
+            continue;
+        }
         if let Some(beat) = grid.snap(cue.time_sec, tol)
             && (beat - cue.time_sec).abs() > 1e-6
         {
@@ -689,6 +752,88 @@ fn snap_cues_to_beats(
         }
     }
     moved
+}
+
+/// Placeholder copy shipped by some animation presets ("标题" / "日期" / …).
+fn is_placeholder_text(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() || t.chars().count() > 8 {
+        return false;
+    }
+    const MARKERS: [&str; 12] = [
+        "标题",
+        "字幕",
+        "日期",
+        "剪辑",
+        "场景",
+        "地点",
+        "位置",
+        "音乐",
+        "配乐",
+        "标题文字",
+        "TITLE",
+        "Title",
+    ];
+    MARKERS.iter().any(|m| t.contains(m))
+}
+
+/// Swap a preset placeholder for something the viewer can actually read:
+/// a date stamp gets today's date, everything else gets the video's subject.
+fn substitute_preset_text(
+    animation: &str,
+    content: &str,
+    storyboard: &vidcraft_content::Storyboard,
+    used: &mut Vec<String>,
+) -> String {
+    if !is_placeholder_text(content) {
+        return sanitize_renderable(content);
+    }
+    let candidate = if animation.contains("date") || content.contains("日期") {
+        chrono::Local::now().format("%Y.%m.%d").to_string()
+    } else {
+        placeholder_replacement(storyboard)
+    };
+    if used.iter().any(|u| u == &candidate) {
+        // duplicate chip (e.g. "标题" and "场景标题"): drop it
+        return String::new();
+    }
+    used.push(candidate.clone());
+    candidate
+}
+
+/// Strip characters the bundled fonts cannot draw (emoji, astral plane), so a
+/// sticker preset never renders as a tofu box.
+fn sanitize_renderable(text: &str) -> String {
+    let cleaned: String = text
+        .chars()
+        .filter(|c| {
+            let cp = *c as u32;
+            cp <= 0xFFFF
+                && !(0x1F000..=0x1FAFF).contains(&cp)
+                && !(0x2600..=0x27BF).contains(&cp)
+                && !(0xFE00..=0xFE0F).contains(&cp)
+                && *c != '\u{FFFD}'
+        })
+        .collect();
+    let trimmed = cleaned.trim().to_string();
+    if trimmed.is_empty() && !text.trim().is_empty() {
+        // the element was pure emoji: a bullet keeps the layout intact
+        "·".to_string()
+    } else {
+        trimmed
+    }
+}
+
+/// What to show instead of a preset placeholder: the video's subject.
+fn placeholder_replacement(storyboard: &vidcraft_content::Storyboard) -> String {
+    for shot in &storyboard.shots {
+        let d = shot.visual_description.trim();
+        if !d.is_empty() {
+            // keep it title-sized
+            return d.chars().take(14).collect::<String>();
+        }
+    }
+    "VidCraft".into()
 }
 
 #[cfg(test)]
@@ -721,6 +866,7 @@ mod tests {
                         time_sec: 0.5,
                         animation: "a".into(),
                         content: "x".into(),
+                        duration_sec: None,
                     }],
                 ),
                 shot(
@@ -730,6 +876,7 @@ mod tests {
                         time_sec: 1.0,
                         animation: "b".into(),
                         content: "y".into(),
+                        duration_sec: None,
                     }],
                 ),
             ],

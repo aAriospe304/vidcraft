@@ -51,6 +51,9 @@ pub struct PipelineInput {
     pub snap_tolerance_sec: Option<f64>,
     /// One caption line per spoken phrase, in order (creator's script).
     pub transcript: Vec<String>,
+    /// Optional `.srt` file: its cue times drive the cuts and its text becomes
+    /// the burned-in subtitles (works with or without a voiceover file).
+    pub captions_file: Option<String>,
 }
 
 impl Default for PipelineInput {
@@ -70,6 +73,7 @@ impl Default for PipelineInput {
             beats_per_cut: None,
             snap_tolerance_sec: None,
             transcript: Vec::new(),
+            captions_file: None,
         }
     }
 }

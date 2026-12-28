@@ -282,6 +282,8 @@ struct GenerateReq {
     snap: Option<f64>,
     #[serde(default)]
     transcript: Vec<String>,
+    #[serde(default)]
+    captions_file: Option<String>,
 }
 
 fn default_out_video() -> String {
@@ -316,6 +318,7 @@ async fn handle_generate(config: &VidCraftConfig, body: &str) -> (u16, String) {
         beats_per_cut: req.beats_per_cut,
         snap_tolerance_sec: req.snap,
         transcript: req.transcript,
+        captions_file: req.captions_file,
     };
 
     match orchestrator.run(input).await {

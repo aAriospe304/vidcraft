@@ -3,6 +3,31 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · SemVer.
 
+## [0.2.0] – 2026-12-28
+
+### Added
+- **Subtitle pipeline** — `--captions-file subs.srt` uses the cue times as cut boundaries (snapped to
+  the beat grid when music is present) and burns the text as bottom-anchored subtitles; `--transcribe`
+  runs a Whisper-compatible `/audio/transcriptions` call to *create* that `.srt` first; standalone
+  `vidcraft transcribe take.wav -o take.srt --lang zh` for the same job without rendering.
+  New `vidcraft-beat::srt` module parses/writes SubRip (`HH:MM:SS,mmm` and `.mmm`, multi-line cues,
+  optional index) with round-trip tests.
+- **Self-hosted style market** — `vidcraft market serve --dir market-styles --port 7766` implements
+  `GET /api/v1/styles`, `GET /api/v1/styles/{id}`, `POST /api/v1/styles` plus a read-only landing page,
+  so the existing `market search|download|upload` client finally has a server to talk to.
+  `market --server <url>` selects the endpoint. Docs: `docs/market.md`.
+- Subtitle rendering in the animation layer (`ElementType::Subtitle`, bottom anchor, black box) and
+  per-cue `duration_sec` on `AnimationCue`, so a subtitle holds exactly its phrase window.
+
+### Fixed
+- Presets shipped placeholder copy ("标题" / "日期" / "地点" / "剪辑") that rendered as literal text —
+  now substituted with the video's subject / today's date, duplicates dropped.
+- All preset text elements stacked at the same y (they overlapped); they are now staggered into a
+  readable caption block, and emoji the bundled font cannot draw are stripped instead of showing as □.
+- `market` / AI clients routed `127.0.0.1` through the Windows system proxy and got 502s — loopback
+  base URLs now bypass the proxy automatically.
+- `AnimationCue` gained `duration_sec`, so cue windows are explicit rather than hard-coded 2.5 s.
+
 ## [Unreleased]
 
 ## [0.1.0] – 2026-12-28

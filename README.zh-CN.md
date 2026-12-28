@@ -43,6 +43,8 @@
 上传任意参考视频 → 提取出可移植的 `.style` 文件（5–50 KB JSON，12 维度风格档案）→
 输入一句话创意 → 自动分镜、匹配素材、生成动画、调色合成、多平台导出同风格新视频。
 
+- 📝 **字幕跟着人声走** —— 有 SRT 就直接烧（**纯离线**：cue 时间当断句边界，有 BGM 时吸附到拍点）；
+  没有就 `--transcribe` 走 Whisper 兼容接口自动听写，先生成 `.srt` 再出片。
 - 🥁 **音乐卡点 + 自己的配音** —— 素材 + 你录的配音 + 一首 BGM：自动检测 BPM 与拍点，**画面踩着鼓点切**，字幕窗口跟着断句走，人声一出现音乐自动压低，动画在重拍上弹一下。用 `--beats-per-cut` / `--snap` / `--duration` 随调，`vidcraft cutlist` 可以先看计划再出片。详见 [`docs/beat-sync.md`](docs/beat-sync.md)。
 - 🎬 **风格提取** — FFmpeg + Rust 本地视觉/音频分析（切镜、色调、构图、BPM、人声/BGM 检测），可选 LLM 增强情绪与博主类型
 - ✍️ **一句话成片** — LLM 分镜 + 离线模板降级，不配 Key 也能跑
@@ -50,6 +52,9 @@
 - 🎞 **29 个动画预设包** — 文字/数据组件/贴纸/进度条/转场，9 种缓动（bounce/elastic/spring/bezier）
 - 🏭 **量产模式** — 模板结构提取 → 文案批量填空 → 批量出片
 - 🧩 **风格混搭** — A 的色调 + B 的节奏，合成新 `.style`
+- 🏪 **风格市场** —— `vidcraft market serve` 把一个 `.style` 目录变成可搜索的市场
+  （`/api/v1/styles`），`vidcraft market search|download|upload --server …` 是客户端。
+  不需要外部服务、不需要账号。见 [`docs/market.md`](docs/market.md)。
 - 🔌 **WASM 插件** — wasmtime 沙箱（燃料计量 + 64MB 内存上限 + 零 import）
 - 🖥 **Web UI + 桌面端** — `vidcraft serve` 本地网页 UI；`desktop/` 为 Tauri v2 原生窗口
 - 📤 **6 平台导出** — 抖音 / B站 / 小红书 / 视频号 / YouTube / Instagram

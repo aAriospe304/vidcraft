@@ -32,6 +32,8 @@ pub struct AnimationElement {
 #[derive(Debug, Clone)]
 pub enum ElementType {
     TextOverlay,
+    /// Bottom-of-frame subtitle burned for a known time window.
+    Subtitle,
     DataWidget,
     Sticker,
     ProgressBar,
@@ -201,9 +203,35 @@ impl AnimationDirector {
                 .cloned()
                 .unwrap_or_else(|| "#FFFFFF".into());
 
+            let is_subtitle = cue.animation.contains("subtitle");
+            // Subtitles sit at the bottom, hold for their cue window and do not
+            // fly in — anything else would read as a title card.
+            let hold = cue.duration_sec.unwrap_or(2.0);
+            let (enter_dur, exit_dur) = if is_subtitle {
+                (0.12, 0.12)
+            } else {
+                (0.5, 0.3)
+            };
+            // Preset text elements all default to the same y; stagger them into a
+            // small caption block so "标题 / 日期 / 地点" don't render on top of
+            // each other.
+            let slot = (i % 4) as f64;
+            let hold_y = if is_subtitle {
+                0.88
+            } else {
+                0.10 + 0.085 * slot
+            };
+            let enter_y = if is_subtitle { hold_y } else { hold_y + 0.03 };
+            let font_size = if is_subtitle {
+                font_size * 0.78
+            } else {
+                font_size
+            };
+
             let element = AnimationElement {
                 element_id: format!("anim_{}", i),
                 element_type: match cue.animation.as_str() {
+                    a if a.contains("subtitle") => ElementType::Subtitle,
                     a if a.contains("scoreboard") || a.contains("data") => ElementType::DataWidget,
                     a if a.contains("progress") => ElementType::ProgressBar,
                     a if a.contains("sticker") || a.contains("emoji") => ElementType::Sticker,
@@ -221,36 +249,38 @@ impl AnimationDirector {
                     entrance: Keyframe {
                         easing: entrance_type,
                         start_sec: cue.time_sec,
-                        duration_sec: 0.5,
+                        duration_sec: enter_dur,
                         from_state: ElementState {
                             opacity: 0.0,
-                            scale: 0.8,
+                            scale: if is_subtitle { 1.0 } else { 0.8 },
                             x: 0.5,
-                            y: 0.2,
+                            y: enter_y,
                         },
                         to_state: ElementState {
                             opacity: 1.0,
                             scale: 1.0,
                             x: 0.5,
-                            y: 0.15,
+                            y: hold_y,
                         },
                     },
-                    hold_duration_sec: 2.0,
+                    hold_duration_sec: (hold - enter_dur - exit_dur).max(0.05),
                     exit: Keyframe {
                         easing: exit_type,
-                        start_sec: cue.time_sec + 2.5,
-                        duration_sec: 0.3,
+                        start_sec: cue.time_sec
+                            + enter_dur
+                            + (hold - enter_dur - exit_dur).max(0.05),
+                        duration_sec: exit_dur,
                         from_state: ElementState {
                             opacity: 1.0,
                             scale: 1.0,
                             x: 0.5,
-                            y: 0.15,
+                            y: hold_y,
                         },
                         to_state: ElementState {
                             opacity: 0.0,
-                            scale: 0.9,
+                            scale: if is_subtitle { 1.0 } else { 0.9 },
                             x: 0.5,
-                            y: 0.15,
+                            y: hold_y,
                         },
                     },
                 },

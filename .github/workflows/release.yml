@@ -75,13 +75,21 @@ jobs:
           files: artifacts/**/*
           generate_release_notes: true
           body: |
-            First public release. Prebuilt CLI binaries are attached below.
+            Prebuilt CLI binaries are attached below.
 
             | Platform | Binary |
             |---|---|
             | Windows x64 | `vidcraft.exe` |
             | Linux x64 | `vidcraft` |
-            | macOS arm64 | build from source: `cargo build --release` (runner availability may vary) |
+            | macOS | build from source: `cargo build --release` (public macOS runners are unreliable on this account) |
 
-            Everything else (style extraction, generation, templates, plugins, Web UI) is in the binary.
-            Requirements: **FFmpeg 6+** (`ffmpeg`/`ffprobe` on PATH). No API key needed for the offline pipeline.
+            Everything below ships inside that single binary — no extra runtime, no API key:
+
+            * style extraction to `.style` (12 dimensions) and 64 built-in presets
+            * one-sentence generation with an offline storyboard fallback
+            * **music beat sync + voiceover-driven cuts (卡点)**, subtitle (.srt) driven editing
+            * 29 animation packs, 6-platform export, quality review loop
+            * WASM plugin sandbox, local Web UI (`vidcraft serve`), style market server (`vidcraft market serve`)
+
+            Requirements: **FFmpeg 6+** (`ffmpeg`/`ffprobe` on PATH). AI features (LLM storyboard,
+            ASR subtitles, image generation, TTS) are optional and light up when a key is configured.
