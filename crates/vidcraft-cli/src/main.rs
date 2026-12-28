@@ -409,7 +409,7 @@ async fn main() -> anyhow::Result<()> {
                 match voiceover.as_deref() {
                     Some(v) => {
                         let srt_path = std::path::Path::new(&output).with_extension("srt");
-                        transcribe_to_srt(&config, v, &srt_path, lang.as_deref())?;
+                        transcribe_to_srt(&config, v, &srt_path, lang.as_deref()).await?;
                         tracing::info!("Subtitles written: {}", srt_path.display());
                         captions_file = Some(srt_path.to_string_lossy().to_string());
                     }
@@ -518,7 +518,7 @@ async fn main() -> anyhow::Result<()> {
                     .to_string_lossy()
                     .to_string()
             });
-            transcribe_to_srt(&config, &audio, std::path::Path::new(&out), lang.as_deref())?;
+            transcribe_to_srt(&config, &audio, std::path::Path::new(&out), lang.as_deref()).await?;
             println!("Subtitles written: {}", out);
         }
 
@@ -863,7 +863,7 @@ fn plan_to_json(plan: &vidcraft_beat::EditPlan) -> serde_json::Value {
 }
 
 /// Transcribe an audio file and write SubRip subtitles.
-fn transcribe_to_srt(
+async fn transcribe_to_srt(
     config: &vidcraft_core::VidCraftConfig,
     audio: &str,
     out: &std::path::Path,
@@ -876,9 +876,9 @@ fn transcribe_to_srt(
              (any OpenAI-compatible /audio/transcriptions endpoint works via ai.llm.base_url)"
         );
     }
-    let rt = tokio::runtime::Runtime::new()?;
-    let transcript = rt
-        .block_on(gateway.transcribe_audio(std::path::Path::new(audio), lang))
+    let transcript = gateway
+        .transcribe_audio(std::path::Path::new(audio), lang)
+        .await
         .map_err(|e| anyhow::anyhow!("transcription failed: {e}"))?;
 
     // Providers that only return plain text get evenly spread cues so the result

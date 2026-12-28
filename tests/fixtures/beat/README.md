@@ -22,3 +22,39 @@ vidcraft generate "配音卡点" -s ../../demo/demo.style -o out.mp4 \
 # → 4 shots / 3-3 cuts on beat / similarity ≈ 0.96 / voice at −23 dB, pauses at −37 dB
 
 `*.wav`, `*.mp4` are gitignored — regenerate them with the commands above.
+
+## Subtitle / ASR checks
+
+`subs.srt` is a hand-written three-cue subtitle file. Use it to verify the offline path
+(cue times drive the cuts, text is burned at the bottom):
+
+```bash
+vidcraft generate "字幕驱动剪辑" -s ../../demo/demo.style -o out_srt.mp4 \
+  --materials ../../demo/user1.mp4 ../../demo/user2.mp4 \
+  --bgm music120.wav --captions-file subs.srt --beats-per-cut 4
+# → Subtitles: 3 cues · Edit plan: Voice · 5/5 cuts on beat · similarity ≈ 0.965
+```
+
+The ASR path was verified against a local OpenAI-compatible mock (no key, no network):
+a tiny `http.server` answering `POST /v1/audio/transcriptions` with `verbose_json`
+segments, plus a config pointing at it:
+
+```toml
+[ai.llm]
+provider = "openai"
+api_key = "test-key"
+base_url = "http://127.0.0.1:8899/v1"
+model = "whisper-1"
+```
+
+```bash
+vidcraft --config asr-config.toml transcribe voiceover.wav -o asr.srt --lang zh
+# → POST /v1/audio/transcriptions multipart=True file=True model='whisper-1'
+# → 3 cues written with the returned timings
+
+vidcraft --config asr-config.toml generate … --voiceover voiceover.wav --transcribe --lang zh
+# → out_asr.srt written next to the video, then "3 subtitle cue(s) burned from the plan"
+```
+
+Note the loopback base URL: the HTTP client detects it and bypasses the system proxy,
+otherwise a Windows proxy turns this into a 502.
