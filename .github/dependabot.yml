@@ -1,15 +1,14 @@
 version: 2
+# Version-update PRs are paused until v0.1.x stabilises (limit 0 disables them).
+# Security updates are handled by GitHub's Dependabot security alerts instead.
 updates:
   - package-ecosystem: cargo
     directory: "/"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
-    groups:
-      cargo-minor:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: monthly
+    open-pull-requests-limit: 0
