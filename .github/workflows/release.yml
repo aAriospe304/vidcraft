@@ -11,6 +11,9 @@ permissions:
 jobs:
   build:
     name: build (${{ matrix.target }})
+    # macOS runners are occasionally unavailable for new accounts; mark that slot
+    # optional so a cancelled macOS job never blocks the release of win/linux.
+    continue-on-error: ${{ matrix.optional }}
     strategy:
       fail-fast: false
       matrix:
@@ -18,12 +21,15 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             archive: vidcraft-windows-x64.zip
+            optional: false
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             archive: vidcraft-linux-x64.tar.gz
+            optional: false
           - os: macos-14
             target: aarch64-apple-darwin
             archive: vidcraft-macos-arm64.tar.gz
+            optional: true
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -50,13 +56,28 @@ jobs:
 
   release:
     needs: build
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+          merge-multiple: true
+      - name: Show artifacts
+        run: ls -R artifacts || true
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
           files: artifacts/**/*
           generate_release_notes: true
+          body: |
+            First public release. Prebuilt CLI binaries are attached below.
+
+            | Platform | Binary |
+            |---|---|
+            | Windows x64 | `vidcraft.exe` |
+            | Linux x64 | `vidcraft` |
+            | macOS arm64 | build from source: `cargo build --release` (runner availability may vary) |
+
+            Everything else (style extraction, generation, templates, plugins, Web UI) is in the binary.
+            Requirements: **FFmpeg 6+** (`ffmpeg`/`ffprobe` on PATH). No API key needed for the offline pipeline.
