@@ -382,11 +382,14 @@ fn grade_clip(
     config: &ExportConfig,
     dur: Option<f64>,
 ) -> Result<(), ComposerError> {
-    let sat = style.color.saturation.clamp(0.0, 2.0);
-    let contrast = style.color.contrast.clamp(0.1, 3.0);
+    // NOTE: style.color.saturation / contrast are measured 0..1 values (analysis
+    // output), while FFmpeg's eq filters are multipliers (1.0 = unchanged).
+    // Map measured → multiplier around a neutral baseline of 0.45.
+    let sat_mult = (0.60 + (style.color.saturation - 0.45) * 2.5).clamp(0.50, 2.00);
+    let con_mult = (0.70 + (style.color.contrast - 0.45) * 1.5).clamp(0.60, 2.00);
     let brightness = match style.color.brightness_bias {
-        vidcraft_core::style::BrightnessBias::Overexposed => 0.08,
-        vidcraft_core::style::BrightnessBias::Underexposed => -0.08,
+        vidcraft_core::style::BrightnessBias::Overexposed => 0.06,
+        vidcraft_core::style::BrightnessBias::Underexposed => -0.06,
         vidcraft_core::style::BrightnessBias::Normal => 0.0,
     };
     let mut vf = format!(
@@ -395,7 +398,7 @@ fn grade_clip(
     );
     vf.push_str(&format!(
         ",eq=saturation={:.3}:contrast={:.3}:brightness={:.3}",
-        sat, contrast, brightness
+        sat_mult, con_mult, brightness
     ));
 
     let temp = style.color.temperature_value;

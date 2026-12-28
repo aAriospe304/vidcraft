@@ -19,7 +19,13 @@
 </p>
 
 <p align="center">
-  <img src="docs/demo.png" alt="VidCraft 管线" width="820"/>
+  <img src="docs/demo.gif" alt="VidCraft 演示：参考视频 → .style → 同风格生成视频" width="400"/>
+</p>
+
+<p align="center">
+  <sub>真实运行：参考视频 → 提取 <code>.style</code>（6.8 秒，纯离线）→ 你自己的平淡偏冷素材
+  → 按参考视频的色调/对比度重新调色并叠加字幕（<b>相似度 98.4%</b>，1 轮审核）。
+  <a href="tests/fixtures/demo/README.md">复现方式</a></sub>
 </p>
 
 **VidCraft** 是 Rust 编写的开源、离线优先的视频风格引擎。
@@ -101,6 +107,10 @@ cp config.example.toml ~/.vidcraft/config.toml   # 填入 OpenAI / Claude / Deep
 ---
 
 ## 工作流程
+
+<p align="center">
+  <img src="docs/demo.png" alt="VidCraft 管线图" width="760"/>
+</p>
 
 ```mermaid
 flowchart LR

@@ -20,7 +20,13 @@
 </p>
 
 <p align="center">
-  <img src="docs/demo.png" alt="VidCraft pipeline" width="820"/>
+  <img src="docs/demo.gif" alt="VidCraft demo: reference video → .style → generated video in the same style" width="400"/>
+</p>
+
+<p align="center">
+  <sub>Real run: reference clip → extracted <code>.style</code> (6.8 s, offline) → your flat/cool footage out of the tool,
+  regraded and captioned in the reference's style (<b>98.4%</b> style similarity, 1 review round).
+  <a href="tests/fixtures/demo/README.md">how this demo was generated</a></sub>
 </p>
 
 **VidCraft** is an open-source, offline-first video style engine written in Rust.
@@ -110,6 +116,10 @@ See [CONFIG.md](CONFIG.md). **No API keys are bundled, and no keys are required 
 ---
 
 ## How it works
+
+<p align="center">
+  <img src="docs/demo.png" alt="VidCraft pipeline diagram" width="760"/>
+</p>
 
 ```mermaid
 flowchart LR
