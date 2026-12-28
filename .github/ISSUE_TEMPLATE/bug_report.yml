@@ -35,7 +35,7 @@ body:
     id: env
     attributes:
       label: Environment
-      placeholder: "Windows 11 / macOS 14 / Ubuntu 22.04 · Rust 1.85+ · FFmpeg 6.x"
+      placeholder: "Windows 11 / macOS 14 / Ubuntu 22.04 · Rust 1.88+ · FFmpeg 6.x"
     validations:
       required: true
   - type: dropdown

@@ -15,7 +15,7 @@
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
   <a href="https://github.com/aAriospe304/vidcraft/releases"><img alt="Release" src="https://img.shields.io/github/v/release/aAriospe304/vidcraft?color=6c4cff"></a>
   <a href="https://github.com/aAriospe304/vidcraft/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/aAriospe304/vidcraft?style=social"></a>
-  <img alt="Rust" src="https://img.shields.io/badge/rust-1.85%2B-orange">
+  <img alt="Rust" src="https://img.shields.io/badge/rust-1.88%2B-orange">
 </p>
 
 <p align="center">
@@ -47,7 +47,7 @@
 
 ## 快速开始
 
-**依赖：** Rust 1.85+、FFmpeg 6+（`ffmpeg`/`ffprobe` 在 PATH 中）
+**依赖：** Rust 1.88+、FFmpeg 6+（`ffmpeg`/`ffprobe` 在 PATH 中）
 
 ```bash
 git clone https://github.com/aAriospe304/vidcraft.git
