@@ -85,6 +85,15 @@ cd desktop/src-tauri
 cargo run --release     # native window, local server starts automatically on :7765
 ```
 
+### Web UI
+
+<p align="center">
+  <img src="docs/webui.png" alt="VidCraft Web UI" width="720"/>
+</p>
+
+`vidcraft serve` starts a local-only server (127.0.0.1) — extract a style, generate a video,
+browse the 64 built-in presets from the browser. Same UI inside the Tauri desktop app.
+
 ### AI keys (optional)
 
 Everything video-related is local. LLM storyboard planning / LLM style enrichment needs a key:

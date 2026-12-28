@@ -78,6 +78,15 @@ cd desktop/src-tauri
 cargo run --release    # 原生窗口，自动在 7765 起本地服务
 ```
 
+### Web UI
+
+<p align="center">
+  <img src="docs/webui.png" alt="VidCraft Web UI" width="720"/>
+</p>
+
+`vidcraft serve` 启动仅本机（127.0.0.1）的服务：浏览器里提取风格、生成视频、浏览 64 个内置预设。
+Tauri 桌面端内嵌同一套 UI。
+
 ### 配置 AI Key（可选）
 
 视频处理全部本地；LLM 分镜 / LLM 风格增强需要 Key：
