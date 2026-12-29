@@ -54,6 +54,12 @@ pub struct PipelineInput {
     /// Optional `.srt` file: its cue times drive the cuts and its text becomes
     /// the burned-in subtitles (works with or without a voiceover file).
     pub captions_file: Option<String>,
+    /// Hardware (NVENC) encode instead of libx264/libx265.
+    pub gpu: bool,
+    /// `.cube` LUT to apply instead of the measured per-style grade.
+    pub lut: Option<String>,
+    /// Transition between shots (any FFmpeg `xfade` name, e.g. wipeleft, circleopen).
+    pub transition: Option<String>,
 }
 
 impl Default for PipelineInput {
@@ -74,6 +80,9 @@ impl Default for PipelineInput {
             snap_tolerance_sec: None,
             transcript: Vec::new(),
             captions_file: None,
+            gpu: false,
+            lut: None,
+            transition: None,
         }
     }
 }

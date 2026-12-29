@@ -62,8 +62,9 @@
 | 维度 | 离线自动提取 | 需 LLM | 备注 |
 |---|:--:|:--:|---|
 | rhythm / color / transitions / composition / audio / template | ✅ | | 纯本地分析 |
-| camera（景别分布） | 部分 | | 由构图推断，运镜光流待实现 |
-| typography / branding | | ✅（规划中） | 未提取时为默认值，confidence 0 |
+| camera（运镜分布） | ✅ | | 帧间块匹配实测：静止/摇镜/手持占比 + 抖动；景别分布仍由构图推断 |
+| typography（位置/字号/密度） | ✅ | | 时序边缘带聚类实测字幕区域（区域检测，非 OCR 识别文字） |
+| branding（Logo 位置/配色） | | ✅（规划中） | 未提取时为默认值，confidence 0 |
 | blogger_type / mood | | ✅ | LLM 融合时填充；离线时为默认值 |
 | platform | | | 由 aspect_ratio 推导 |
 

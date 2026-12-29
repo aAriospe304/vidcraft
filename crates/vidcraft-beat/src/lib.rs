@@ -18,11 +18,15 @@
 //! it before a single frame is rendered.
 
 pub mod analysis;
+pub mod asr;
 pub mod plan;
+pub mod separate;
 pub mod srt;
 
 pub use analysis::{BeatError, BeatGrid, SpeechTrack};
+pub use asr::{AsrError, LocalAsr, discover_model};
 pub use plan::{Caption, EditPlan, PlanOptions, PlanSource, ShotSpan};
+pub use separate::{SeparateError, Separated, separate_stereo};
 pub use srt::{SubtitleCue, parse_srt, to_srt};
 
 /// Convenience: analyse a music track for its beat grid.

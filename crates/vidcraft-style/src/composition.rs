@@ -104,7 +104,7 @@ pub fn analyze_composition(
 }
 
 /// Load a PNG frame into RGB pixel data.
-fn load_frame_png(path: &str) -> Result<Frame, CompositionError> {
+pub fn load_frame_png(path: &str) -> Result<Frame, CompositionError> {
     let img =
         image::open(path).map_err(|e| CompositionError::ImageError(format!("{}: {}", path, e)))?;
     let rgb = img.to_rgb8();

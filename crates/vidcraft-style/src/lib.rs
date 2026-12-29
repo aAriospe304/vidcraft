@@ -15,6 +15,8 @@ pub mod audio;
 pub mod color;
 pub mod composition;
 pub mod cut_detect;
+pub mod motion;
+pub mod text;
 pub mod video;
 
 use std::path::{Path, PathBuf};
@@ -234,6 +236,75 @@ impl StyleAnalyzer {
                     profile.camera.confidence = 0.65;
                 }
                 Err(e) => tracing::warn!("Composition analysis failed: {}", e),
+            }
+        }
+
+        // ── Step 4b/4c: decode the sampled frames once, then measure both ──
+        let decoded_frames: Vec<video::Frame> = frame_paths
+            .iter()
+            .take(14)
+            .filter_map(|p| composition::load_frame_png(p).ok())
+            .collect();
+
+        // Camera motion from block matching between consecutive frames.
+        if config.extraction_depth != ExtractionDepth::TemplateOnly {
+            let m = motion::estimate_motion(&decoded_frames);
+            if m.frames >= 3 {
+                let (st, hand, pan, zi, zo) = m.classify();
+                profile.camera.movement_distribution = CameraMovementDist {
+                    static_: st,
+                    handheld: hand,
+                    smooth_pan: pan,
+                    drone: 0.0,
+                    zoom_in: zi,
+                    zoom_out: zo,
+                    overhead: 0.0,
+                    pov: 0.0,
+                };
+                profile.camera.confidence = if profile.camera.confidence > 0.0 {
+                    profile.camera.confidence.max(0.80)
+                } else {
+                    0.80
+                };
+                profile.messages.push(format!(
+                        "Motion: {:.2}px/frame (proxy) | jitter {:.2} → static {:.0}% / pan {:.0}% / handheld {:.0}%",
+                        m.mean_abs_xy,
+                        m.jitter,
+                        st * 100.0,
+                        pan * 100.0,
+                        hand * 100.0
+                    ));
+            } else {
+                profile
+                    .messages
+                    .push(format!("Motion: only {} frame pairs analysed", m.frames));
+            }
+        }
+
+        // ── Step 4c: overlay text regions (typography) ──
+        if config.extraction_depth != ExtractionDepth::TemplateOnly && !decoded_frames.is_empty() {
+            let analysis = text::analyze_text_overlays(&decoded_frames);
+            if analysis.has_overlay() {
+                profile.typography.default_position = match analysis.region {
+                    text::TextRegion::Top => TextPosition::Top,
+                    text::TextRegion::Center => TextPosition::Center,
+                    text::TextRegion::Bottom => TextPosition::Bottom,
+                    text::TextRegion::None => profile.typography.default_position.clone(),
+                };
+                profile.typography.density = analysis.coverage_pct.clamp(0.0, 1.0);
+                let pct = (analysis.band_height_pct * 100.0).clamp(1.5, 14.0);
+                profile.typography.font_size_pct_range = (pct * 0.85, pct * 1.35);
+                profile.typography.confidence = 0.80;
+                profile.messages.push(format!(
+                    "Text overlay: {:?}, band {:.1}% of height, present in {:.0}% of frames",
+                    analysis.region,
+                    analysis.band_height_pct * 100.0,
+                    analysis.presence * 100.0
+                ));
+            } else {
+                profile
+                    .messages
+                    .push("Text overlay: none detected (clean footage)".into());
             }
         }
 

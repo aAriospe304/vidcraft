@@ -49,6 +49,18 @@ composites and exports a new video in the same style.
 - 📝 **Subtitles that follow the voice** — burn a `.srt` you already have (fully offline: its cue
   times become the cut points, snapped to the beat when music is present), or let `--transcribe`
   run Whisper-compatible speech recognition first and write the `.srt` for you.
+- 🎙 **Narration + subtitles with no microphone and no key** — `vidcraft say "script"` speaks a
+  voiceover (Edge TTS over WebSocket, offline Windows SAPI as fallback), and `transcribe` reads it back
+  with a **local whisper model through FFmpeg** (no network, no API key) to produce `.srt` subtitles.
+  One command turns text into a narrated, subtitled, beat-synced video: `generate --tts "…" --transcribe`.
+- 🧪 **Measured, not guessed** — camera motion comes from block matching between sampled frames
+  (static / pan / handheld shares), overlay text from temporal edge-band clustering (position, height,
+  presence). Optional LLM enrichment still layers on top.
+- 🎨 **Grade portability** — `vidcraft lut` bakes a style's colour grade into a standard `.cube`
+  3D LUT for Resolve/Premiere/OBS; `generate --lut` applies it. `--gpu` encodes with NVENC,
+  `--transition` picks any FFmpeg xfade pattern.
+- 🔊 **Rough source separation** — `vidcraft separate mix.mp3` writes centre (vocals) and side
+  (instrumental) stems for ducking or a quick karaoke bed (explicitly not a neural separator).
 - 🥁 **Beat sync + your own voiceover** (卡点) — feed footage, your recorded voiceover and a music
   track: VidCraft detects the tempo/beat grid, cuts the picture **on the beat**, snaps caption
   windows to your spoken phrases, ducks the music under the voice and pulses animations on

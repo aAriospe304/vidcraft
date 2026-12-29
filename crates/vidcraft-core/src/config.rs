@@ -108,7 +108,7 @@ fn default_video_model() -> String {
     "gen-3".into()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TtsProvider {
     /// "edge" is free and needs no key. "elevenlabs", "azure", "openai" need keys.
     #[serde(default = "default_tts_provider")]
@@ -121,6 +121,18 @@ pub struct TtsProvider {
 
 fn default_tts_provider() -> String {
     "edge".into()
+}
+
+impl Default for TtsProvider {
+    // Hand-written so the constructor agrees with the serde default: `edge`
+    // needs no key, which is what makes `vidcraft say` work out of the box.
+    fn default() -> Self {
+        Self {
+            provider: default_tts_provider(),
+            api_key: String::new(),
+            voice: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

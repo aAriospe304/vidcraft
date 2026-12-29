@@ -16,7 +16,12 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 /// Serve a style directory on `bind:port`.
-pub async fn serve(bind: &str, port: u16, dir: PathBuf) -> anyhow::Result<()> {
+pub async fn serve(
+    bind: &str,
+    port: u16,
+    dir: PathBuf,
+    token: Option<String>,
+) -> anyhow::Result<()> {
     std::fs::create_dir_all(&dir)?;
     let listener = TcpListener::bind((bind, port)).await?;
     println!(
@@ -25,18 +30,27 @@ pub async fn serve(bind: &str, port: u16, dir: PathBuf) -> anyhow::Result<()> {
         port,
         dir.display()
     );
+    println!(
+        "  upload auth: {}",
+        if token.is_some() {
+            "bearer token required"
+        } else {
+            "open (local use only)"
+        }
+    );
     loop {
         let (stream, _peer) = listener.accept().await?;
         let dir = dir.clone();
+        let token = token.clone();
         tokio::spawn(async move {
-            if let Err(e) = handle(stream, dir).await {
+            if let Err(e) = handle(stream, dir, token.as_deref()).await {
                 eprintln!("market request failed: {e}");
             }
         });
     }
 }
 
-async fn handle(mut stream: TcpStream, dir: PathBuf) -> anyhow::Result<()> {
+async fn handle(mut stream: TcpStream, dir: PathBuf, token: Option<&str>) -> anyhow::Result<()> {
     let (head, body) = read_request(&mut stream).await?;
     let first = head.lines().next().unwrap_or("");
     let mut parts = first.split_whitespace();
@@ -71,7 +85,10 @@ async fn handle(mut stream: TcpStream, dir: PathBuf) -> anyhow::Result<()> {
         ("GET", p) if p.starts_with("/api/v1/styles/") => {
             let id = p.trim_start_matches("/api/v1/styles/");
             match load_style(&dir, id) {
-                Some(text) => (200, text, "application/json; charset=utf-8"),
+                Some(text) => {
+                    record_download(&dir, id);
+                    (200, text, "application/json; charset=utf-8")
+                }
                 None => (
                     404,
                     serde_json::json!({ "ok": false, "error": "style not found" }).to_string(),
@@ -79,6 +96,12 @@ async fn handle(mut stream: TcpStream, dir: PathBuf) -> anyhow::Result<()> {
                 ),
             }
         }
+        ("POST", "/api/v1/styles") if token.is_some() && !authorized(&head, token.unwrap()) => (
+            401,
+            serde_json::json!({ "ok": false, "error": "invalid or missing bearer token" })
+                .to_string(),
+            "application/json; charset=utf-8",
+        ),
         ("POST", "/api/v1/styles") => match publish(&dir, &body) {
             Ok(id) => (
                 200,
@@ -164,6 +187,7 @@ fn list_styles(dir: &Path, query: &str) -> Vec<Listing> {
         .and_then(|l| l.parse().ok())
         .unwrap_or(50);
 
+    let stats = load_stats(dir);
     let mut out = Vec::new();
     if let Ok(rd) = std::fs::read_dir(dir) {
         for entry in rd.flatten() {
@@ -214,7 +238,7 @@ fn list_styles(dir: &Path, query: &str) -> Vec<Listing> {
                 continue;
             }
 
-            let downloads = std::fs::metadata(&path).map(|_| 1u64).unwrap_or(0);
+            let downloads = stats.get(&style_id).copied().unwrap_or(0);
             out.push(Listing {
                 style_id,
                 name,
@@ -231,6 +255,35 @@ fn list_styles(dir: &Path, query: &str) -> Vec<Listing> {
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+/// `Authorization: Bearer <token>` on the request head.
+fn authorized(head: &str, token: &str) -> bool {
+    head.lines().any(|l| {
+        let lower = l.to_ascii_lowercase();
+        lower.starts_with("authorization:")
+            && l.split(':').nth(1).map(|v| v.trim()) == Some(format!("Bearer {token}").as_str())
+    })
+}
+
+/// Download counters live in `<dir>/stats.json` next to the styles.
+fn stats_path(dir: &Path) -> PathBuf {
+    dir.join("stats.json")
+}
+
+fn load_stats(dir: &Path) -> std::collections::BTreeMap<String, u64> {
+    std::fs::read_to_string(stats_path(dir))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn record_download(dir: &Path, id: &str) {
+    let mut stats = load_stats(dir);
+    *stats.entry(id.to_string()).or_insert(0) += 1;
+    if let Ok(json) = serde_json::to_string_pretty(&stats) {
+        let _ = std::fs::write(stats_path(dir), json);
+    }
 }
 
 fn safe_id(id: &str) -> Option<String> {

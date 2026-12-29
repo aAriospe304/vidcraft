@@ -118,6 +118,68 @@ enum Commands {
         /// Spoken language for --transcribe (e.g. zh, en)
         #[arg(long)]
         lang: Option<String>,
+
+        /// Speak this text with TTS and use it as the voiceover (no microphone
+        /// needed). Combine with --transcribe for automatic captions.
+        #[arg(long = "tts")]
+        tts_text: Option<String>,
+
+        /// Voice for --tts
+        #[arg(long)]
+        voice: Option<String>,
+
+        /// Hardware encode with NVENC (falls back to x264 if unavailable)
+        #[arg(long)]
+        gpu: bool,
+
+        /// Apply a .cube LUT instead of the measured style grade
+        #[arg(long)]
+        lut: Option<String>,
+
+        /// Transition between shots: any FFmpeg xfade name
+        /// (fade, wipeleft, wiperight, slideup, circleopen, circleclose, pixelize,
+        ///  radial, smoothup, circlecrop, dissolve, fadeblack, fadewhite, hlslice…)
+        #[arg(long)]
+        transition: Option<String>,
+    },
+
+    /// Export a .cube 3D LUT baked from a style's colour profile
+    Lut {
+        /// Source .style file
+        #[arg(short, long)]
+        style: String,
+
+        /// Output .cube path
+        #[arg(short, long, default_value = "style.cube")]
+        output: String,
+
+        /// Lattice size (17 quick, 33 standard, 65 fine)
+        #[arg(long, default_value_t = 33)]
+        size: usize,
+    },
+
+    /// Speak text with the configured TTS (Edge TTS needs no key)
+    Say {
+        /// Text to speak
+        text: String,
+
+        /// Output audio path (mp3)
+        #[arg(short, long, default_value = "narration.mp3")]
+        output: String,
+
+        /// Voice name, e.g. zh-CN-XiaoxiaoNeural / en-US-AriaNeural
+        #[arg(long)]
+        voice: Option<String>,
+    },
+
+    /// Split a stereo mix into approximate vocals + instrumental
+    Separate {
+        /// Stereo audio/video file
+        audio: String,
+
+        /// Output directory (default: alongside the input)
+        #[arg(short, long)]
+        out: Option<String>,
     },
 
     /// Transcribe an audio file to SubRip subtitles (Whisper-compatible API)
@@ -132,6 +194,10 @@ enum Commands {
         /// Spoken language (e.g. zh, en). Omit for auto-detect
         #[arg(long)]
         lang: Option<String>,
+
+        /// Force the Whisper-compatible HTTP API instead of a local model
+        #[arg(long)]
+        api: bool,
     },
 
     /// Detect the beat grid (BPM + beat times) of a music track
@@ -267,6 +333,10 @@ enum MarketAction {
         /// Address to bind (127.0.0.1 keeps it local)
         #[arg(long, default_value = "127.0.0.1")]
         bind: String,
+
+        /// Require this bearer token for uploads
+        #[arg(long)]
+        token: Option<String>,
     },
 }
 
@@ -369,6 +439,9 @@ async fn main() -> anyhow::Result<()> {
             // Save .style file
             let json = profile.to_json()?;
             std::fs::write(&output, &json)?;
+            for msg in &profile.messages {
+                tracing::info!("  {}", msg);
+            }
             tracing::info!("Style saved to: {}", output);
         }
 
@@ -390,6 +463,11 @@ async fn main() -> anyhow::Result<()> {
             captions_file,
             transcribe,
             lang,
+            tts_text,
+            voice,
+            gpu,
+            lut,
+            transition,
         } => {
             tracing::info!("Generating video: '{}' with style: {}", text, style);
 
@@ -402,6 +480,16 @@ async fn main() -> anyhow::Result<()> {
                 None => None,
             };
 
+            // --tts: no microphone needed — speak the script, then treat it exactly
+            // like a recorded voiceover (VAD / ASR / captions all work on it).
+            let mut voiceover = voiceover;
+            if let Some(script) = tts_text.as_deref() {
+                let tts_path = std::path::Path::new(&output).with_extension("voiceover.mp3");
+                let tts_path = synth_to_file(&config, script, &tts_path, voice.as_deref()).await?;
+                tracing::info!("Narration written: {}", tts_path.display());
+                voiceover = Some(tts_path.to_string_lossy().to_string());
+            }
+
             // --transcribe: turn the voiceover into an .srt next to the output and
             // feed it to the planner (same code path as an externally made .srt).
             let mut captions_file = captions_file;
@@ -409,7 +497,7 @@ async fn main() -> anyhow::Result<()> {
                 match voiceover.as_deref() {
                     Some(v) => {
                         let srt_path = std::path::Path::new(&output).with_extension("srt");
-                        transcribe_to_srt(&config, v, &srt_path, lang.as_deref()).await?;
+                        transcribe_to_srt(&config, v, &srt_path, lang.as_deref(), false).await?;
                         tracing::info!("Subtitles written: {}", srt_path.display());
                         captions_file = Some(srt_path.to_string_lossy().to_string());
                     }
@@ -419,7 +507,14 @@ async fn main() -> anyhow::Result<()> {
 
             // --cut-list: analyse, print the plan, render nothing.
             if cut_list {
-                print_plan(&bgm, &voiceover, duration, beats_per_cut, snap, &transcript)?;
+                print_plan(
+                    &bgm,
+                    &voiceover,
+                    duration,
+                    beats_per_cut,
+                    snap,
+                    &captions_file,
+                )?;
                 return Ok(());
             }
 
@@ -440,6 +535,9 @@ async fn main() -> anyhow::Result<()> {
                 snap_tolerance_sec: snap,
                 transcript,
                 captions_file,
+                gpu,
+                lut,
+                transition,
             };
 
             let result = orchestrator.run(input).await?;
@@ -507,10 +605,45 @@ async fn main() -> anyhow::Result<()> {
             vidcraft_cli::web::serve(port, config).await?;
         }
 
+        Commands::Say {
+            text,
+            output,
+            voice,
+        } => {
+            let written = synth_to_file(
+                &config,
+                &text,
+                std::path::Path::new(&output),
+                voice.as_deref(),
+            )
+            .await?;
+            println!("Speech written: {}", written.display());
+        }
+
+        Commands::Separate { audio, out } => {
+            let out_dir = out.unwrap_or_else(|| {
+                std::path::Path::new(&audio)
+                    .parent()
+                    .unwrap_or_else(|| std::path::Path::new("."))
+                    .to_string_lossy()
+                    .to_string()
+            });
+            let res = vidcraft_beat::separate_stereo(
+                std::path::Path::new(&audio),
+                std::path::Path::new(&out_dir),
+            )?;
+            println!("vocals      : {}", res.vocals.display());
+            println!("instrumental: {}", res.instrumental.display());
+            println!("channels    : {}", res.channels);
+            println!("note        : centre/side isolation — good for ducking and rough beds,");
+            println!("              not a neural separator (no Demucs/Spleeter model involved).");
+        }
+
         Commands::Transcribe {
             audio,
             output,
             lang,
+            api,
         } => {
             let out = output.unwrap_or_else(|| {
                 std::path::Path::new(&audio)
@@ -518,8 +651,31 @@ async fn main() -> anyhow::Result<()> {
                     .to_string_lossy()
                     .to_string()
             });
-            transcribe_to_srt(&config, &audio, std::path::Path::new(&out), lang.as_deref()).await?;
+            transcribe_to_srt(
+                &config,
+                &audio,
+                std::path::Path::new(&out),
+                lang.as_deref(),
+                api,
+            )
+            .await?;
             println!("Subtitles written: {}", out);
+        }
+
+        Commands::Lut {
+            style,
+            output,
+            size,
+        } => {
+            let json = std::fs::read_to_string(&style)?;
+            let profile = vidcraft_core::StyleProfile::from_json(&json)?;
+            let cube = vidcraft_composer::lut::style_to_cube(&profile, size);
+            std::fs::write(&output, cube)?;
+            println!(
+                "LUT written: {} ({}³ lattice from '{}')",
+                output, size, profile.style_name
+            );
+            println!("  apply with: vidcraft generate … --lut {}", output);
         }
 
         Commands::Beats { audio, all } => {
@@ -644,9 +800,19 @@ async fn main() -> anyhow::Result<()> {
         Commands::Market { server, action } => {
             let client = vidcraft_market::MarketClient::new(server.clone());
             match action {
-                MarketAction::Serve { dir, port, bind } => {
-                    vidcraft_cli::market_server::serve(&bind, port, std::path::PathBuf::from(dir))
-                        .await?;
+                MarketAction::Serve {
+                    dir,
+                    port,
+                    bind,
+                    token,
+                } => {
+                    vidcraft_cli::market_server::serve(
+                        &bind,
+                        port,
+                        std::path::PathBuf::from(dir),
+                        token,
+                    )
+                    .await?;
                 }
                 MarketAction::Search { query } => {
                     let results = client.search(&query, None, 20).await?;
@@ -801,8 +967,27 @@ fn print_plan(
     duration: Option<f64>,
     beats_per_cut: Option<u32>,
     snap: Option<f64>,
-    _transcript: &[String],
+    captions_file: &Option<String>,
 ) -> anyhow::Result<()> {
+    // A subtitle file is a plan source in its own right.
+    if let Some(path) = captions_file.as_deref() {
+        let cues = vidcraft_beat::read_srt(path)?;
+        if !cues.is_empty() {
+            let grid = match bgm.as_deref() {
+                Some(b) => vidcraft_beat::beats(b).ok(),
+                None => None,
+            };
+            let opts = vidcraft_beat::PlanOptions {
+                duration_sec: duration,
+                beats_per_cut,
+                snap_tolerance_sec: snap.unwrap_or(0.12),
+                ..Default::default()
+            };
+            let plan = vidcraft_beat::srt::plan_from_cues(&cues, grid.as_ref(), &opts);
+            print_plan_table(&plan);
+            return Ok(());
+        }
+    }
     let plan = build_plan(
         bgm.as_deref(),
         voiceover.as_deref(),
@@ -868,12 +1053,35 @@ async fn transcribe_to_srt(
     audio: &str,
     out: &std::path::Path,
     lang: Option<&str>,
+    force_api: bool,
 ) -> anyhow::Result<()> {
+    let language = lang.unwrap_or("auto");
+
+    // 1. Offline first: FFmpeg's whisper filter with a local ggml model.
+    if !force_api {
+        match vidcraft_beat::LocalAsr::discover(language) {
+            Ok(asr) => {
+                tracing::info!(
+                    "Transcribing locally with {} (gpu: {})",
+                    asr.model.display(),
+                    asr.use_gpu
+                );
+                asr.transcribe_to_srt(std::path::Path::new(audio), out)
+                    .map_err(|e| anyhow::anyhow!("local transcription failed: {e}"))?;
+                return Ok(());
+            }
+            Err(e) => {
+                tracing::info!("No local whisper model ({e}); trying the HTTP API");
+            }
+        }
+    }
+
+    // 2. Whisper-compatible HTTP endpoint (Whisper / Groq / local server).
     let gateway = vidcraft_ai_gateway::AiGateway::new(config.ai.clone());
     if !gateway.transcribe_available() {
         anyhow::bail!(
-            "speech recognition needs an LLM API key: set ai.llm.api_key in ~/.vidcraft/config.toml \
-             (any OpenAI-compatible /audio/transcriptions endpoint works via ai.llm.base_url)"
+            "no way to transcribe: put a ggml-*.bin whisper model in D:/Tools/models/whisper \
+             (or ~/.vidcraft/models) for the offline path, or set ai.llm.api_key for the API path"
         );
     }
     let transcript = gateway
@@ -883,7 +1091,7 @@ async fn transcribe_to_srt(
 
     // Providers that only return plain text get evenly spread cues so the result
     // is still a valid, usable subtitle file.
-    let (probe_duration, cues) = if transcript.segments.iter().all(|s| s.end <= s.start) {
+    let cues = if transcript.segments.iter().all(|s| s.end <= s.start) {
         let duration = vidcraft_beat::beats(audio)
             .map(|g| g.duration_sec)
             .unwrap_or(0.0);
@@ -892,7 +1100,7 @@ async fn transcribe_to_srt(
         } else {
             duration / transcript.segments.len() as f64
         };
-        let cues = transcript
+        transcript
             .segments
             .iter()
             .enumerate()
@@ -901,10 +1109,9 @@ async fn transcribe_to_srt(
                 end: (i + 1) as f64 * per,
                 text: s.text.clone(),
             })
-            .collect::<Vec<_>>();
-        (duration, cues)
+            .collect::<Vec<_>>()
     } else {
-        let cues = transcript
+        transcript
             .segments
             .iter()
             .map(|s| vidcraft_beat::SubtitleCue {
@@ -912,14 +1119,43 @@ async fn transcribe_to_srt(
                 end: s.end,
                 text: s.text.clone(),
             })
-            .collect::<Vec<_>>();
-        (0.0, cues)
+            .collect::<Vec<_>>()
     };
-    let _ = probe_duration;
 
     if cues.is_empty() {
         anyhow::bail!("transcription produced no cues");
     }
     std::fs::write(out, vidcraft_beat::to_srt(&cues))?;
     Ok(())
+}
+
+/// Synthesise speech to a file with the configured TTS provider.
+async fn synth_to_file(
+    config: &vidcraft_core::VidCraftConfig,
+    text: &str,
+    out: &std::path::Path,
+    voice: Option<&str>,
+) -> anyhow::Result<std::path::PathBuf> {
+    if text.trim().is_empty() {
+        anyhow::bail!("--tts text is empty");
+    }
+    let mut ai = config.ai.clone();
+    if let Some(v) = voice {
+        ai.tts.voice = Some(v.to_string());
+    }
+    let gateway = vidcraft_ai_gateway::AiGateway::new(ai);
+    let audio = gateway
+        .text_to_speech(text)
+        .await
+        .map_err(|e| anyhow::anyhow!("tts failed: {e}"))?;
+    // the provider decides the container (edge → mp3, SAPI → wav): keep the name honest
+    let out_path = match out.extension().and_then(|e| e.to_str()) {
+        Some(ext) if ext.eq_ignore_ascii_case(&audio.format) => out.to_path_buf(),
+        _ => out.with_extension(&audio.format),
+    };
+    if let Some(parent) = out_path.parent() {
+        std::fs::create_dir_all(parent).ok();
+    }
+    std::fs::write(&out_path, &audio.audio_data)?;
+    Ok(out_path)
 }

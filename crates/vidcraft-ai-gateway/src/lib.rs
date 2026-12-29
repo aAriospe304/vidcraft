@@ -499,8 +499,39 @@ impl AiGateway {
         }
 
         match self.config.tts.provider.as_str() {
-            "edge" => self.edge_tts(text).await,
+            "edge" => match self.edge_tts(text).await {
+                Ok(audio) => Ok(audio),
+                Err(edge_err) => {
+                    #[cfg(windows)]
+                    {
+                        // Edge needs a network path to Microsoft; the offline system
+                        // voice keeps narration working when that path is blocked.
+                        tracing::warn!("edge tts failed ({edge_err}); falling back to SAPI");
+                        self.sapi_tts(text).await.map_err(|sapi_err| {
+                            AiGatewayError::ApiError(format!(
+                                "edge tts: {edge_err}; sapi tts: {sapi_err}"
+                            ))
+                        })
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        Err(edge_err)
+                    }
+                }
+            },
             "openai" => self.openai_tts(text).await,
+            "sapi" => {
+                #[cfg(windows)]
+                {
+                    self.sapi_tts(text).await
+                }
+                #[cfg(not(windows))]
+                {
+                    Err(AiGatewayError::ApiError(
+                        "sapi TTS is Windows-only; use provider = edge or openai".into(),
+                    ))
+                }
+            }
             _ => Err(AiGatewayError::UnknownProvider(
                 self.config.tts.provider.clone(),
             )),
@@ -605,7 +636,83 @@ impl AiGateway {
     }
 
     /// Free Microsoft Edge TTS (no API key needed).
+    /// Offline text-to-speech through the Windows system voices (SAPI).
+    ///
+    /// No network, no key: Windows ships a zh-CN voice ("Microsoft Huihui
+    /// Desktop") and an en-US one. Text goes in through a UTF-8 file and
+    /// PowerShell writes a WAV, so there is no quoting/encoding game at the CLI.
+    #[cfg(windows)]
+    async fn sapi_tts(&self, text: &str) -> Result<TtsResponse, AiGatewayError> {
+        const SCRIPT: &str = r#"param([string]$In, [string]$Out, [string]$Voice)
+Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+if ($Voice -ne '') { try { $s.SelectVoice($Voice) } catch { } }
+$s.SetOutputToWaveFile($Out)
+$s.Speak([System.IO.File]::ReadAllText($In, [System.Text.Encoding]::UTF8))
+$s.Dispose()
+"#;
+        let dir = std::env::temp_dir().join(format!("vidcraft_tts_{}", std::process::id()));
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| AiGatewayError::ApiError(format!("tts temp dir: {e}")))?;
+        let txt = dir.join("in.txt");
+        let wav = dir.join("out.wav");
+        let ps1 = dir.join("sapi.ps1");
+        let _ = std::fs::remove_file(&wav);
+        std::fs::write(&txt, text)
+            .map_err(|e| AiGatewayError::ApiError(format!("tts text: {e}")))?;
+        std::fs::write(&ps1, SCRIPT)
+            .map_err(|e| AiGatewayError::ApiError(format!("tts script: {e}")))?;
+
+        let voice = self
+            .config
+            .tts
+            .voice
+            .clone()
+            .unwrap_or_else(|| "Microsoft Huihui Desktop".into());
+
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&ps1)
+            .arg("-In")
+            .arg(&txt)
+            .arg("-Out")
+            .arg(&wav)
+            .arg("-Voice")
+            .arg(&voice)
+            .output()
+            .map_err(|e| AiGatewayError::ApiError(format!("powershell spawn: {e}")))?;
+        if !out.status.success() {
+            return Err(AiGatewayError::ApiError(format!(
+                "sapi: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+        let data = std::fs::read(&wav)
+            .map_err(|e| AiGatewayError::ApiError(format!("sapi output: {e}")))?;
+        if data.is_empty() {
+            return Err(AiGatewayError::ApiError(
+                "sapi produced an empty file".into(),
+            ));
+        }
+        Ok(TtsResponse {
+            audio_data: data,
+            format: "wav".into(),
+        })
+    }
+
+    /// Edge TTS over the official `wss://` protocol.
+    ///
+    /// The old HTTP endpoint (`POST …/readaloud/edge/v1`) now answers 404, so the
+    /// synthesis happens over a WebSocket: send `speech.config`, send the SSML,
+    /// collect binary frames until `Path:turn.end`. Free, no API key, no model.
     async fn edge_tts(&self, text: &str) -> Result<TtsResponse, AiGatewayError> {
+        use futures_util::{SinkExt, StreamExt};
+        use sha2::{Digest, Sha256};
+        use tokio_tungstenite::tungstenite::Message;
+
+        const TRUSTED: &str = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
+        const GEC_VERSION: &str = "1-131.0.2903.99";
+
         let voice = self
             .config
             .tts
@@ -613,41 +720,131 @@ impl AiGateway {
             .as_deref()
             .unwrap_or("zh-CN-XiaoxiaoNeural");
 
-        // Edge TTS uses a simple SSML-based HTTP endpoint
-        let ssml = format!(
-            r#"<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="zh-CN"><voice name="{}">{}</voice></speak>"#,
-            voice, text
+        // Sec-MS-GEC: SHA256 of the Windows file-time rounded down to 5 minutes,
+        // concatenated with the trusted client token. Microsoft rejects stale values.
+        let ticks = {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| AiGatewayError::ApiError(format!("clock: {e}")))?
+                .as_secs();
+            let filetime = (now + 11_644_473_600) * 10_000_000;
+            filetime - filetime % (300 * 10_000_000)
+        };
+        let gec = format!(
+            "{:X}",
+            Sha256::digest(format!("{ticks}{TRUSTED}").as_bytes())
+        );
+        let conn_id = uuid::Uuid::new_v4().simple().to_string();
+
+        let url = format!(
+            "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1\
+             ?TrustedClientToken={TRUSTED}&Sec-MS-GEC={gec}&Sec-MS-GEC-Version={GEC_VERSION}\
+             &ConnectionId={conn_id}"
         );
 
-        let resp = self.http_client
-            .post("https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=6A5AA1D4EAFF4E9FB37E23D68491D6F4".to_string())
-            .header("Content-Type", "application/ssml+xml")
-            .header("X-Microsoft-OutputFormat", "audio-24khz-48kbitrate-mono-mp3")
-            .header("User-Agent", "Mozilla/5.0")
-            .body(ssml)
-            .send()
-            .await
-            .map_err(|e| AiGatewayError::ApiError(format!("Edge TTS request failed: {}", e)))?;
-
-        if !resp.status().is_success() {
-            return Err(AiGatewayError::ApiError(format!(
-                "Edge TTS returned {}",
-                resp.status()
-            )));
+        // Microsoft rejects the handshake (403) without a browser-ish header set.
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = url
+            .into_client_request()
+            .map_err(|e| AiGatewayError::ApiError(format!("edge tts request: {e}")))?;
+        {
+            let headers = request.headers_mut();
+            headers.insert(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
+                    .parse()
+                    .unwrap(),
+            );
+            headers.insert(
+                "Origin",
+                "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold"
+                    .parse()
+                    .unwrap(),
+            );
+            headers.insert("Pragma", "no-cache".parse().unwrap());
+            headers.insert("Cache-Control", "no-cache".parse().unwrap());
+            headers.insert("Accept-Encoding", "gzip, deflate, br".parse().unwrap());
+            headers.insert("Accept-Language", "en-US,en;q=0.9".parse().unwrap());
         }
-
-        let audio_data = resp
-            .bytes()
+        let (mut ws, _resp) = tokio_tungstenite::connect_async(request)
             .await
-            .map_err(|e| AiGatewayError::ApiError(format!("Failed to read TTS audio: {}", e)))?;
+            .map_err(|e| AiGatewayError::ApiError(format!("edge tts connect: {e}")))?;
 
+        let ts =
+            chrono::Utc::now().format("%a %b %d %Y %H:%M:%S GMT+0000 (Coordinated Universal Time)");
+        let config_frame = format!(
+            "X-Timestamp:{ts}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n             {{\"context\":{{\"synthesis\":{{\"audio\":{{\"metadataoptions\":{{\"sentenceBoundaryEnabled\":\"false\",\"wordBoundaryEnabled\":\"false\"}},\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}}}}}"
+        );
+        ws.send(Message::Text(config_frame))
+            .await
+            .map_err(|e| AiGatewayError::ApiError(format!("edge tts config: {e}")))?;
+
+        let ssml = format!(
+            r#"<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="zh-CN"><voice name="{voice}">{text}</voice></speak>"#
+        );
+        let request_id = uuid::Uuid::new_v4().simple().to_string();
+        let ssml_frame = format!(
+            "X-RequestId:{request_id}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:{ts}Z\r\nPath:ssml\r\n\r\n{ssml}"
+        );
+        ws.send(Message::Text(ssml_frame))
+            .await
+            .map_err(|e| AiGatewayError::ApiError(format!("edge tts ssml: {e}")))?;
+
+        let mut audio: Vec<u8> = Vec::new();
+        let timeout = tokio::time::Duration::from_secs(90);
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let next = tokio::time::timeout_at(deadline, ws.next()).await;
+            let msg = match next {
+                Ok(Some(Ok(m))) => m,
+                Ok(Some(Err(e))) => {
+                    return Err(AiGatewayError::ApiError(format!("edge tts stream: {e}")));
+                }
+                Ok(None) => break,
+                Err(_) => {
+                    return Err(AiGatewayError::ApiError(format!(
+                        "edge tts timed out after {} bytes",
+                        audio.len()
+                    )));
+                }
+            };
+            match msg {
+                // binary frame = 2-byte header length (BE) + header + mp3 payload
+                Message::Binary(data) => {
+                    if data.len() < 2 {
+                        continue;
+                    }
+                    let header_len = u16::from_be_bytes([data[0], data[1]]) as usize;
+                    let audio_start = 2 + header_len;
+                    if audio_start < data.len() {
+                        audio.extend_from_slice(&data[audio_start..]);
+                    }
+                }
+                Message::Text(txt) => {
+                    if txt.contains("Path:turn.end") {
+                        break;
+                    }
+                    if txt.contains("Path:turn.start") {
+                        continue;
+                    }
+                }
+                Message::Close(_) => break,
+                _ => {}
+            }
+        }
+        let _ = ws.close(None).await;
+
+        if audio.is_empty() {
+            return Err(AiGatewayError::ApiError(
+                "edge tts returned no audio (check the voice name / network)".into(),
+            ));
+        }
         Ok(TtsResponse {
-            audio_data: audio_data.to_vec(),
+            audio_data: audio,
             format: "mp3".into(),
         })
     }
 
-    /// OpenAI TTS.
     async fn openai_tts(&self, text: &str) -> Result<TtsResponse, AiGatewayError> {
         #[derive(Serialize)]
         struct OpenAiTtsRequest {

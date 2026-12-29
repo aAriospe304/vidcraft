@@ -3,6 +3,50 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · SemVer.
 
+## [0.3.0] – 2026-12-29
+
+Everything that was still marked "not implemented" is now either implemented or
+honestly bounded with a working fallback.
+
+### Added
+- **Offline speech recognition** — `vidcraft transcribe` (and `generate --transcribe`) now runs
+  FFmpeg's built-in `whisper` filter against a local `ggml-*.bin` model first: no key, no network.
+  Model discovery order: `VIDCRAFT_WHISPER_MODEL` → `~/.vidcraft/models` → `D:/Tools/models/whisper`
+  → `./models` (largest model wins). Overlapping whisper segments are clamped and known
+  hallucination lines ("字幕…", "thanks for watching") are dropped. `--api` still forces the
+  Whisper-compatible HTTP path.
+- **Text → narrated video** — `vidcraft say "文案"` speaks with TTS (Edge over WebSocket, or the
+  offline Windows SAPI voice as fallback) and `generate --tts "文案"` turns a script into a narrated,
+  subtitled, beat-synced video with no microphone: TTS → SRT (local whisper) → cue-driven cuts → burn.
+- **Subtitle track** — `EditPlan.subtitles` keeps every cue even when several fall inside one shot;
+  cue starts become cut points (N cues → N shots), snapped to the nearest beat when music is present.
+- **3D LUT** — `vidcraft lut -s style.style -o style.cube [--size 33]` bakes the style's grade into a
+  `.cube`; `generate --lut file.cube` applies it instead of the measured grade (lut3d).
+- **Hardware encode** — `generate --gpu` uses NVENC (h264/hevc/av1) with `-preset p5 -rc vbr`.
+- **Transitions** — `generate --transition <name>` accepts any FFmpeg `xfade` pattern
+  (wipeleft, circleopen, pixelize, radial, smoothup…), overriding the style-driven dissolve ratio.
+- **Real camera-motion analysis** — block matching between sampled frames replaces the guessed
+  distribution: static / pan / handheld shares plus jitter, written into `camera.movement_distribution`
+  with confidence 0.80.
+- **Overlay-text region detection** — temporal clustering of horizontal edge bands finds subtitles and
+  titles (position + height + presence) and fills `typography` (position, density, font size range).
+  Region detection, not OCR: enough to reproduce the look, documented as such.
+- **Stereo source separation** — `vidcraft separate mix.mp3` writes `<name>.vocals.wav` (centre) and
+  `<name>.instrumental.wav` (side), the karaoke method: good for ducking and rough beds, explicitly
+  not a neural separator.
+- **Market server: auth + counters** — `vidcraft market serve --token …` requires a bearer token for
+  uploads (401 otherwise), downloads increment per-style counters persisted in `stats.json`, and the
+  listings report real numbers instead of the old placeholder `1`.
+
+### Fixed
+- Edge TTS was 404 (Microsoft retired the HTTP endpoint) — reimplemented over `wss://` with the
+  `Sec-MS-GEC` token, browser handshake headers, and a SAPI fallback so narration never dies offline.
+- `TtsProvider::default()` disagreed with the serde default and reported "tts not configured".
+- `vidcraft transcribe` panicked (nested tokio runtime) — the helper is async now.
+- Subtitle-driven plans collapsed to 2 shots (VAD merging + min-shot pruning) — cue boundaries are used
+  directly, with a 0.2 s stub guard and a trailing-sliver merge.
+- `cutlist` ignored `--captions-file`; report lines could claim more "on beat" cuts than boundaries.
+
 ## [0.2.0] – 2026-12-28
 
 ### Added

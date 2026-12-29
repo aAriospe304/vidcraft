@@ -102,3 +102,23 @@ model = "whisper-1"                       # transcription model name
 
 No extra key or section is required; if `api_key` is empty the command fails with a clear message and
 everything else keeps working offline.
+
+### Text-to-speech (`vidcraft say`, `generate --tts`)
+
+| provider | key | notes |
+|---|---|---|
+| `edge` (default) | none | Microsoft Edge voices over `wss://`; if the network path is blocked it falls back to SAPI automatically |
+| `sapi` | none | **Windows only, fully offline**: ships `Microsoft Huihui Desktop` (zh-CN) / `Microsoft Zira` (en-US) |
+| `openai` | required | `/audio/speech` |
+
+```toml
+[ai.tts]
+provider = "sapi"                       # or "edge" / "openai"
+voice = "Microsoft Huihui Desktop"      # optional
+```
+
+### Local speech recognition
+
+`transcribe` looks for a whisper.cpp model in this order:
+`$VIDCRAFT_WHISPER_MODEL` → `~/.vidcraft/models` → `D:/Tools/models/whisper` → `./models`
+(largest `ggml-*.bin` wins). No config key needed; `--api` forces the HTTP provider instead.

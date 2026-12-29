@@ -9,6 +9,8 @@
 //! 3. animation overlay (drawtext with keyframe enable windows)
 //! 4. re-encode to platform spec + optional BGM mix (volume from style)
 
+pub mod lut;
+
 use std::path::{Path, PathBuf};
 use vidcraft_core::style::StyleProfile;
 
@@ -68,6 +70,12 @@ pub struct ExportConfig {
     pub height: u32,
     pub bitrate_mbps: f64,
     pub codec: String,
+    /// Hardware-encode with NVENC (falls back to x264/x265 when unavailable).
+    pub gpu: bool,
+    /// Optional `.cube` LUT: replaces the automatic per-style grade.
+    pub lut: Option<PathBuf>,
+    /// Override the transition used between shots (any FFmpeg `xfade` name).
+    pub transition: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +110,9 @@ impl ExportPlatform {
                 height: 1920,
                 bitrate_mbps: 6.0,
                 codec: "h264".into(),
+                gpu: false,
+                lut: None,
+                transition: None,
             },
             Self::Bilibili => ExportConfig {
                 platform: self.clone(),
@@ -109,6 +120,9 @@ impl ExportPlatform {
                 height: 1080,
                 bitrate_mbps: 10.0,
                 codec: "h265".into(),
+                gpu: false,
+                lut: None,
+                transition: None,
             },
             Self::Xiaohongshu => ExportConfig {
                 platform: self.clone(),
@@ -116,6 +130,9 @@ impl ExportPlatform {
                 height: 1440,
                 bitrate_mbps: 4.0,
                 codec: "h264".into(),
+                gpu: false,
+                lut: None,
+                transition: None,
             },
             Self::WechatVideo => ExportConfig {
                 platform: self.clone(),
@@ -123,6 +140,9 @@ impl ExportPlatform {
                 height: 1080,
                 bitrate_mbps: 5.0,
                 codec: "h264".into(),
+                gpu: false,
+                lut: None,
+                transition: None,
             },
             Self::YouTube => ExportConfig {
                 platform: self.clone(),
@@ -130,6 +150,9 @@ impl ExportPlatform {
                 height: 2160,
                 bitrate_mbps: 45.0,
                 codec: "av1".into(),
+                gpu: false,
+                lut: None,
+                transition: None,
             },
             Self::Instagram => ExportConfig {
                 platform: self.clone(),
@@ -137,6 +160,9 @@ impl ExportPlatform {
                 height: 1920,
                 bitrate_mbps: 4.0,
                 codec: "h264".into(),
+                gpu: false,
+                lut: None,
+                transition: None,
             },
         }
     }
@@ -463,6 +489,18 @@ fn grade_clip(
         "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black,fps=30",
         config.width, config.height, config.width, config.height
     );
+
+    // A supplied .cube replaces the measured grade: applying both would grade twice.
+    if let Some(lut) = config.lut.as_ref().filter(|p| p.exists()) {
+        vf.push_str(&format!(
+            ",lut3d=file='{}'",
+            lut.to_string_lossy()
+                .replace('\\', "/")
+                .replace(':', "\\\\:")
+        ));
+        return grade_with_vf(input, output, &vf, config, dur);
+    }
+
     vf.push_str(&format!(
         ",eq=saturation={:.3}:contrast={:.3}:brightness={:.3}",
         sat_mult, con_mult, brightness
@@ -721,8 +759,13 @@ fn concat_with_xfade(
             format!("[vx{}]", i)
         };
         chains.push(format!(
-            "{}[{}:v]xfade=transition=fade:duration={:.2}:offset={:.2}{}",
-            vprev, i, xfade_dur, offset, label
+            "{}[{}:v]xfade=transition={}:duration={:.2}:offset={:.2}{}",
+            vprev,
+            i,
+            config.transition.as_deref().unwrap_or("fade"),
+            xfade_dur,
+            offset,
+            label
         ));
         vprev = label;
         elapsed += d - xfade_dur;
@@ -786,10 +829,24 @@ fn reencode_to_platform(
     audio: &AudioBed<'_>,
     style: &StyleProfile,
 ) -> Result<(), ComposerError> {
-    let codec = match config.codec.as_str() {
-        "h265" | "hevc" => "libx265",
-        "av1" => "libaom-av1",
-        _ => "libx264",
+    // NVENC keeps the same output but moves the encode to the GPU; the source
+    // filters stay on the CPU, so this is hardware *encoding*, not compositing.
+    let (codec, nvenc_preset) = if config.gpu {
+        let gpu_codec = match config.codec.as_str() {
+            "h265" | "hevc" => "hevc_nvenc",
+            "av1" => "av1_nvenc",
+            _ => "h264_nvenc",
+        };
+        (gpu_codec, Some("p5"))
+    } else {
+        (
+            match config.codec.as_str() {
+                "h265" | "hevc" => "libx265",
+                "av1" => "libaom-av1",
+                _ => "libx264",
+            },
+            None,
+        )
     };
     let scale = format!(
         "scale={}:{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:black,fps=30",
@@ -835,6 +892,17 @@ fn reencode_to_platform(
         "-pix_fmt".into(),
         "yuv420p".into(),
     ]);
+
+    if let Some(preset) = nvenc_preset {
+        args.extend([
+            "-preset".into(),
+            preset.into(),
+            "-rc".into(),
+            "vbr".into(),
+            "-tune".into(),
+            "hq".into(),
+        ]);
+    }
 
     if has_voice && has_music {
         let filter = format!(
@@ -886,6 +954,57 @@ fn reencode_to_platform(
 
     let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
     run_ffmpeg(&arg_refs)
+}
+
+/// Render a clip with an explicit filter chain (used by the LUT path, which skips
+/// the measured grading but keeps the same scale/audio handling as `grade_clip`).
+fn grade_with_vf(
+    input: &Path,
+    output: &Path,
+    vf: &str,
+    _config: &ExportConfig,
+    dur: Option<f64>,
+) -> Result<(), ComposerError> {
+    let src_has_audio = has_audio(input);
+    let mut args: Vec<String> = vec!["-y".into()];
+    if dur.is_some() {
+        args.push("-stream_loop".into());
+        args.push("-1".into());
+    }
+    args.push("-i".into());
+    args.push(input.to_string_lossy().to_string());
+    if !src_has_audio {
+        args.extend([
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            "anullsrc=r=44100:cl=stereo".into(),
+        ]);
+    }
+    if let Some(d) = dur {
+        args.push("-t".into());
+        args.push(format!("{d:.2}"));
+    }
+    args.push("-vf".into());
+    args.push(vf.to_string());
+    if !src_has_audio {
+        args.extend(["-map".into(), "0:v:0".into(), "-map".into(), "1:a:0".into()]);
+    }
+    args.extend([
+        "-c:v".into(),
+        "libx264".into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-c:a".into(),
+        "aac".into(),
+        "-ar".into(),
+        "44100".into(),
+        "-ac".into(),
+        "2".into(),
+        output.to_string_lossy().to_string(),
+    ]);
+    let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    run_ffmpeg(&refs)
 }
 
 /// Helper to run an FFmpeg command with arguments.

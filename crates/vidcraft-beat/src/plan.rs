@@ -61,8 +61,11 @@ pub struct EditPlan {
     pub duration_sec: f64,
     /// Ordered shots.
     pub shots: Vec<ShotSpan>,
-    /// Caption windows (usually one per shot).
+    /// Caption windows (one per shot; empty for shots without speech).
     pub captions: Vec<Caption>,
+    /// Subtitle track: every source cue, independent of the shot boundaries.
+    /// Multiple cues can fall inside one shot — they all still get burned.
+    pub subtitles: Vec<Caption>,
     /// What drove the cuts.
     pub source: PlanSource,
     /// How many shot boundaries sit on a beat.
@@ -79,6 +82,7 @@ impl EditPlan {
             duration_sec: 0.0,
             shots: Vec::new(),
             captions: Vec::new(),
+            subtitles: Vec::new(),
             source,
             snapped_cuts: 0,
             bpm: None,
@@ -293,9 +297,11 @@ pub fn plan_beats(grid: &BeatGrid, opts: &PlanOptions) -> EditPlan {
         .filter(|s| s.on_beat(grid, 0.03))
         .count();
 
+    let captions = captions_for(&shots, &opts.transcript, None);
     EditPlan {
         duration_sec: round_ms(duration),
-        captions: captions_for(&shots, &opts.transcript, None),
+        subtitles: captions.clone(),
+        captions,
         source: PlanSource::Beats,
         snapped_cuts: snapped,
         bpm: Some(grid.bpm),
@@ -316,10 +322,13 @@ pub fn plan_voice(track: &SpeechTrack, grid: Option<&BeatGrid>, opts: &PlanOptio
         );
     }
 
-    let duration = opts
-        .duration_sec
-        .unwrap_or(track.duration_sec)
-        .max(track.spans.last().map_or(0.0, |(_, e)| *e));
+    // An explicit target length wins; otherwise cover the whole recording.
+    let duration = match opts.duration_sec {
+        Some(d) if d > 0.5 => d,
+        _ => track
+            .duration_sec
+            .max(track.spans.last().map_or(0.0, |(_, e)| *e)),
+    };
 
     // 1. phrase boundaries, split overly long phrases, merge tiny shots
     let mut bounds: Vec<f64> = Vec::new();
@@ -367,9 +376,11 @@ pub fn plan_voice(track: &SpeechTrack, grid: Option<&BeatGrid>, opts: &PlanOptio
         last.end = round_ms(duration);
     }
 
+    let captions = captions_for(&shots, &opts.transcript, Some(track));
     EditPlan {
         duration_sec: round_ms(duration),
-        captions: captions_for(&shots, &opts.transcript, Some(track)),
+        subtitles: captions.clone(),
+        captions,
         source: PlanSource::Voice,
         snapped_cuts: snapped,
         bpm: grid.map(|g| g.bpm),
@@ -443,9 +454,11 @@ pub fn plan_hybrid(grid: &BeatGrid, track: &SpeechTrack, opts: &PlanOptions) -> 
         .filter(|s| s.on_beat(grid, 0.05))
         .count();
 
+    let captions = captions_for(&shots, &opts.transcript, Some(track));
     EditPlan {
         duration_sec: duration,
-        captions: captions_for(&shots, &opts.transcript, Some(track)),
+        subtitles: captions.clone(),
+        captions,
         source: PlanSource::Hybrid,
         snapped_cuts: snapped,
         bpm: Some(grid.bpm),

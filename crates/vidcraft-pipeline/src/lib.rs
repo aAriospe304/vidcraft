@@ -169,7 +169,14 @@ impl PipelineOrchestrator {
         // the spoken phrase windows exactly (a .srt, an ASR run or the VAD).
         if let Some(plan) = edit_plan.as_ref() {
             let mut subs = 0usize;
-            for cap in &plan.captions {
+            // Prefer the dedicated subtitle track: several cues may live inside a
+            // single shot and all of them must be burned.
+            let source: &[vidcraft_beat::Caption] = if plan.subtitles.is_empty() {
+                &plan.captions
+            } else {
+                &plan.subtitles
+            };
+            for cap in source {
                 let text = cap.text.trim();
                 if text.is_empty() || cap.end <= cap.start {
                     continue;
@@ -217,7 +224,11 @@ impl PipelineOrchestrator {
                 vidcraft_composer::ExportPlatform::from_str(&style.platform.native_ratio)
                     .unwrap_or(vidcraft_composer::ExportPlatform::Douyin)
             });
-        let export_config = platform.default_config();
+        let mut export_config = platform.default_config();
+        // Output overrides travel with the request, not the style.
+        export_config.gpu = input.gpu;
+        export_config.lut = input.lut.as_deref().map(PathBuf::from);
+        export_config.transition = input.transition.clone();
         let out_path = Path::new(&input.output_path);
 
         if let Some(parent) = out_path.parent()
@@ -361,6 +372,9 @@ impl PipelineOrchestrator {
                         "duration": s.duration(),
                     })).collect::<Vec<_>>(),
                     "captions": p.captions.iter().map(|c| serde_json::json!({
+                        "start": c.start, "end": c.end, "text": c.text,
+                    })).collect::<Vec<_>>(),
+                    "subtitles": p.subtitles.iter().map(|c| serde_json::json!({
                         "start": c.start, "end": c.end, "text": c.text,
                     })).collect::<Vec<_>>(),
                     "notes": p.notes,

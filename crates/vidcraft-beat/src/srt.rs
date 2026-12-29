@@ -5,7 +5,7 @@
 //! so "voiceover pacing" works even without any ASR at all.
 
 use crate::analysis::{BeatGrid, SpeechTrack};
-use crate::plan::{EditPlan, PlanOptions, PlanSource};
+use crate::plan::{Caption, EditPlan, PlanOptions, PlanSource, ShotSpan};
 
 /// One subtitle cue.
 #[derive(Debug, Clone, PartialEq)]
@@ -158,8 +158,12 @@ impl SpeechTrack {
     }
 }
 
-/// Plan cuts from known subtitle cues: kills the VAD step and takes the caption
-/// text verbatim from the file, so burned-in subtitles match what the creator wrote.
+/// Plan cuts directly from subtitle cues.
+///
+/// Each cue start becomes a cut (snapped to the nearest beat when a grid is
+/// usable, because cue timings are ours to move), so **N cues give N shots** —
+/// unlike the VAD path, which merges near-adjacent phrases and can collapse a
+/// whole script into two shots.
 pub fn plan_from_cues(
     cues: &[SubtitleCue],
     grid: Option<&BeatGrid>,
@@ -172,24 +176,101 @@ pub fn plan_from_cues(
             ..Default::default()
         };
     }
-    let phrases: Vec<(f64, f64)> = cues.iter().map(|c| (c.start, c.end)).collect();
-    let track = SpeechTrack::from_phrases(&phrases);
-    let mut options = opts.clone();
-    // When music drives the edit, give cue boundaries the same wider snap window
-    // the hybrid planner uses, so subtitle-driven cuts also land on the beat.
-    if let Some(grid) = grid.filter(|g| g.is_usable()) {
-        options.snap_tolerance_sec = options
-            .snap_tolerance_sec
-            .max(grid.interval_sec * 0.35)
-            .min(0.30);
-    }
-    options.transcript = cues.iter().map(|c| c.text.replace('\n', " ")).collect();
 
-    // Give the plan the subtitle end time when the caller did not ask for one.
-    if options.duration_sec.is_none() {
-        options.duration_sec = Some(track.duration_sec);
+    let last_end = cues.iter().map(|c| c.end).fold(0.0f64, f64::max);
+    let duration = match opts.duration_sec {
+        Some(d) if d > 0.5 => d,
+        _ => last_end,
+    };
+
+    // half a beat of snap tolerance: cue times are authored, not measured
+    let snap_tol = grid
+        .filter(|g| g.is_usable())
+        .map(|g| (g.interval_sec * 0.55).min(0.35))
+        .map(|t| t.max(opts.snap_tolerance_sec))
+        .unwrap_or(opts.snap_tolerance_sec);
+
+    let mut bounds: Vec<f64> = Vec::new();
+    let mut snapped = 0usize;
+    for cue in cues {
+        let mut t = cue.start;
+        if let Some(g) = grid.filter(|g| g.is_usable())
+            && let Some(beat) = g.snap(t, snap_tol)
+        {
+            if (beat - t).abs() > 1e-6 {
+                snapped += 1;
+            }
+            t = beat;
+        }
+        // a boundary inside the opening beat just creates a 0.2 s stub; let the
+        // first shot start at 0 instead
+        if t > 0.30 && t < duration - 0.05 {
+            bounds.push((t * 1000.0).round() / 1000.0);
+        }
     }
-    crate::plan::plan_voice(&track, grid, &options)
+    bounds.sort_by(f64::total_cmp);
+    bounds.dedup_by(|a, b| (*a - *b).abs() < 0.20);
+    // a trailing sliver is worse than a slightly longer last shot
+    if let Some(&last) = bounds.last()
+        && duration - last < 0.35
+    {
+        bounds.pop();
+    }
+
+    let mut edges = vec![0.0];
+    edges.extend(bounds);
+    edges.push(duration);
+
+    let mut shots = Vec::new();
+    for w in edges.windows(2) {
+        if w[1] - w[0] > 0.08 {
+            shots.push(ShotSpan {
+                index: shots.len() + 1,
+                start: w[0],
+                end: w[1],
+            });
+        }
+    }
+
+    // One caption per shot: the cue text that covers the shot's start.
+    let captions: Vec<Caption> = shots
+        .iter()
+        .map(|s| Caption {
+            start: s.start,
+            end: s.end,
+            text: cues
+                .iter()
+                .map(|c| {
+                    let overlap = (s.end.min(c.end) - s.start.max(c.start)).max(0.0);
+                    (overlap, c)
+                })
+                .filter(|(overlap, _)| *overlap > 0.05)
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, c)| c.text.replace('\n', " "))
+                .unwrap_or_default(),
+        })
+        .collect();
+
+    EditPlan {
+        duration_sec: (duration * 1000.0).round() / 1000.0,
+        shots: shots.clone(),
+        captions,
+        subtitles: cues
+            .iter()
+            .map(|c| Caption {
+                start: c.start,
+                end: c.end,
+                text: c.text.replace('\n', " "),
+            })
+            .collect(),
+        source: PlanSource::Voice,
+        snapped_cuts: snapped.min(shots.len().saturating_sub(1)),
+        bpm: grid.map(|g| g.bpm),
+        notes: vec![
+            format!("{} cue(s) → {} shot(s)", cues.len(), shots.len()),
+            format!("{} cue(s) on the subtitle track", cues.len()),
+        ],
+    }
 }
 
 /// Convenience: the cue list as `(start, end, text)` triples, in order.

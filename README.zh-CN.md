@@ -45,6 +45,15 @@
 
 - 📝 **字幕跟着人声走** —— 有 SRT 就直接烧（**纯离线**：cue 时间当断句边界，有 BGM 时吸附到拍点）；
   没有就 `--transcribe` 走 Whisper 兼容接口自动听写，先生成 `.srt` 再出片。
+- 🎙 **不用麦克风、不用 Key 的口播 + 字幕** —— `vidcraft say "文案"` 生成配音（Edge TTS over WebSocket，
+  失败自动回退 Windows SAPI 离线语音），再用**本地 whisper 模型（FFmpeg 内置）**听写成 `.srt`：
+  不联网、不需要 Key。一条命令把文稿变成带口播、字幕、卡点的成片：`generate --tts "…" --transcribe`。
+- 🧪 **实测而非猜测** —— 运镜来自帧间块匹配（静止/摇镜/手持占比），字幕区域来自时序边缘带聚类
+  （位置/高度/出现率）；LLM 仍可在上层做增强。
+- 🎨 **调色可搬走** —— `vidcraft lut` 把风格调色烘成标准 `.cube` 3D LUT（Resolve/Premiere/OBS 可用），
+  `generate --lut` 直接套用；`--gpu` 走 NVENC 编码，`--transition` 可选任意 xfade 转场。
+- 🔊 **粗略人声分离** —— `vidcraft separate mix.mp3` 输出中心（人声）与侧向（伴奏）两条 stem，
+  用于 ducking 或快速伴奏床（明确不是神经网络分离）。
 - 🥁 **音乐卡点 + 自己的配音** —— 素材 + 你录的配音 + 一首 BGM：自动检测 BPM 与拍点，**画面踩着鼓点切**，字幕窗口跟着断句走，人声一出现音乐自动压低，动画在重拍上弹一下。用 `--beats-per-cut` / `--snap` / `--duration` 随调，`vidcraft cutlist` 可以先看计划再出片。详见 [`docs/beat-sync.md`](docs/beat-sync.md)。
 - 🎬 **风格提取** — FFmpeg + Rust 本地视觉/音频分析（切镜、色调、构图、BPM、人声/BGM 检测），可选 LLM 增强情绪与博主类型
 - ✍️ **一句话成片** — LLM 分镜 + 离线模板降级，不配 Key 也能跑

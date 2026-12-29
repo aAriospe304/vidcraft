@@ -86,26 +86,45 @@ vidcraft generate "沉浸式下厨" -s styles/C1ImmersiveCooking.style \
 
 | 来源 | 命令 | 说明 |
 |---|---|---|
-| 你自己写的字幕文件 | `--captions-file subs.srt` | **完全离线**。SRT 的每条 cue 时间直接当作断句边界（有 BGM 时会吸到拍点），文字原样烧进成片 |
-| 自动听写 | `--transcribe --voiceover take.wav [--lang zh]` | 调 OpenAI 兼容的 `/audio/transcriptions`（Whisper），先写 `<output>.srt` 再走上面那条路径 |
-| 不写字幕 | 只给 `--voiceover` | 用 VAD 断句驱动剪辑，但不烧字幕 |
+| **本地听写（推荐，零成本）** | `--transcribe` / `vidcraft transcribe` | FFmpeg 内置 whisper 滤镜 + 本地 `ggml-*.bin` 模型，**离线、无 Key** |
+| 云端听写 | `--transcribe --api` | OpenAI 兼容 `/audio/transcriptions`（OpenAI / Groq / 自建 faster-whisper） |
+| 自己写的字幕 | `--captions-file subs.srt` | 纯离线，cue 时间当断句边界，有 BGM 时吸到拍点 |
+| 不需要字幕 | 只给 `--voiceover` | VAD 断句驱动剪辑，不烧字幕 |
+
+### 4.1 本地 whisper 模型
 
 ```bash
-# 只做听写：拿到 SRT，之后可以手动改错别字再出片
-vidcraft transcribe take1.wav -o take1.srt --lang zh
+# 放到任一位置即可被自动发现（按这个顺序，最大模型优先）：
+#   $VIDCRAFT_WHISPER_MODEL  →  ~/.vidcraft/models  →  D:/Tools/models/whisper  →  ./models
+curl -L -o D:/Tools/models/whisper/ggml-base.bin \
+  https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-base.bin   # 142 MB
 
-# 一条龙：听写 → 剪辑计划 → 卡点 → 烧字幕
-vidcraft generate "沉浸式下厨" -s styles/C1ImmersiveCooking.style -o out.mp4 \
-  --materials a.mp4 b.mp4 --voiceover take1.wav --bgm music.mp3 \
-  --beats-per-cut 4 --transcribe --lang zh
+vidcraft transcribe take1.wav -o take1.srt --lang zh
+# → Transcribing locally with …/ggml-base.bin (gpu: true)
 ```
 
-字幕渲染走动画层：`edit_plan.captions` 生成 `subtitle_hold` 元素，锚定在画面底部
-（`y=h-text_h-56`，半透明黑底 `black@0.62`），窗口严格等于 cue 区间；卡点吸附会
-**跳过字幕 cue**，所以字幕不会跟着节拍抖动。
+* `ggml-tiny`（75 MB）只能做冒烟测试，错字明显；`base`（142 MB）日常可用；`small`（466 MB）更准。
+* 转写结果会做三件事：**重叠裁剪**（whisper 队列窗口会重叠）、**幻觉过滤**（"字幕:…"、"Thanks for
+  watching"、"请不吝点赞"）、**重写为规范 SRT**（1 起始编号）。
+* 识别出的是繁体中文时不会自动转简体 —— 需要简体请用 `ggml-small` 或手动校对。
 
-预设自带的占位文案（`标题` / `日期` / `地点` / `剪辑` 之类）会被替换成视频主题、
-当天日期或直接丢弃重复项 —— 不会出现「标题 日期 剪辑」叠在一起的原始模板感。
+### 4.2 文字 → 口播成片（无麦克风）
+
+```bash
+vidcraft generate "一口锅的下班晚饭" -s styles/C1ImmersiveCooking.style -o out.mp4 \
+  --materials a.mp4 b.mp4 --bgm music.mp3 --duration 9 \
+  --tts "下班回家做一口热饭。先热锅，再下油，最后翻炒。" --lang zh --transcribe
+```
+
+流程：TTS 合成 → 本地听写 SRT → cue 时间当切点（吸拍到拍点）→ 烧字幕 → 人声为主音轨、BGM 侧链避让。
+实测：4 镜 / 9.00s / **3/3 切点在拍上** / 字幕 5 条全部烧入。
+
+### 4.3 字幕是怎么画的
+
+`edit_plan.subtitles` 保留**每一条 cue**（同一个镜头里有 3 条也全都烧），渲染走动画层：
+`ElementType::Subtitle` 锚定底部（`y=h-text_h-56`、黑底 0.62），窗口严格等于 cue 区间；
+卡点吸附**跳过字幕**，所以字幕不会跟着节拍抖。预设占位文案（`标题`/`日期`/`地点`/`剪辑`）会被替换成
+视频主题或当天日期，同镜头重复项直接丢弃。
 
 ## 5. 音频混音
 

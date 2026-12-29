@@ -16,7 +16,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.88"
 license = "Apache-2.0"
@@ -48,6 +48,11 @@ clap = { version = "4", features = ["derive"] }
 
 # HTTP client
 reqwest = { version = "0.12", features = ["json", "multipart"] }
+
+# WebSocket (Edge TTS speaks wss://; the old HTTP endpoint returns 404)
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "native-tls"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+sha2 = "0.10"
 
 # Config & paths
 dirs = "6"
