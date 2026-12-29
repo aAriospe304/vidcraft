@@ -669,7 +669,8 @@ async fn main() -> anyhow::Result<()> {
         } => {
             let json = std::fs::read_to_string(&style)?;
             let profile = vidcraft_core::StyleProfile::from_json(&json)?;
-            let cube = vidcraft_composer::lut::style_to_cube(&profile, size);
+            // measured through the real ffmpeg grade when ffmpeg is around
+            let cube = vidcraft_composer::lut::style_to_cube_measured(&profile, size);
             std::fs::write(&output, cube)?;
             println!(
                 "LUT written: {} ({}³ lattice from '{}')",

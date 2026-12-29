@@ -952,8 +952,27 @@ fn reencode_to_platform(
         output.to_string_lossy().to_string(),
     ]);
 
+    if nvenc_preset.is_some() {
+        tracing::info!("Encoding with {} (NVENC, preset p5)", codec);
+    }
     let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    run_ffmpeg(&arg_refs)
+    match run_ffmpeg(&arg_refs) {
+        Ok(()) => Ok(()),
+        Err(e) if nvenc_preset.is_some() => {
+            // NVENC missing/unsupported on this machine: redo the same graph on CPU.
+            tracing::warn!("NVENC encode failed ({e}); retrying with libx264");
+            let mut cpu: Vec<String> = args.clone();
+            if let Some(pos) = cpu.iter().position(|a| *a == codec) {
+                cpu[pos] = "libx264".into();
+            }
+            cpu.retain(|a| {
+                a != "-preset" && a != "p5" && a != "-rc" && a != "vbr" && a != "-tune" && a != "hq"
+            });
+            let refs: Vec<&str> = cpu.iter().map(|s| s.as_str()).collect();
+            run_ffmpeg(&refs)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Render a clip with an explicit filter chain (used by the LUT path, which skips
