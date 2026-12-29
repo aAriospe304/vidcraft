@@ -498,19 +498,58 @@ impl PipelineOrchestrator {
             None => None,
         };
 
-        let duration = input
-            .target_duration_sec
-            .or_else(|| grid.as_ref().map(|g| g.duration_sec))
-            .or_else(|| speech.as_ref().map(|s| s.duration_sec))
-            .or_else(|| cues.as_ref().and_then(|c| c.last().map(|x| x.end)))
-            .unwrap_or(target_duration);
+        // Narration decides the length: padding a 4 s voiceover out to a requested
+        // 8 s only buys silence, and one long shot throws the beat sync away. Round
+        // up to the next bar so the ending lands musically.
+        let narrated = {
+            // the VAD track reports speech content, not file length; the file is what
+            // the renderer actually mixes, so trust ffprobe when a voiceover exists
+            let voice_end = input
+                .voiceover_path
+                .as_deref()
+                .and_then(probe_duration_sec)
+                .or_else(|| speech.as_ref().map(|s| s.duration_sec))
+                .map(|d| d + 0.25);
+            let cue_end = cues.as_ref().and_then(|c| c.last().map(|x| x.end + 0.25));
+            match (voice_end, cue_end) {
+                (Some(v), Some(c)) => Some(v.min(c)),
+                (v, c) => v.or(c),
+            }
+        };
+        let duration = match narrated {
+            Some(d) => {
+                // end the video where the narration ends; only the music length caps it
+                let music = grid.as_ref().map(|g| g.duration_sec).unwrap_or(f64::MAX);
+                d.min(music)
+            }
+            None => input
+                .target_duration_sec
+                .or_else(|| grid.as_ref().map(|g| g.duration_sec))
+                .unwrap_or(target_duration),
+        };
 
         let opts = vidcraft_beat::PlanOptions {
             duration_sec: Some(duration),
             beats_per_cut: input.beats_per_cut.or(style.rhythm.beat_sync.beats_per_cut),
             avg_shot_sec: Some(style.rhythm.avg_shot_duration_sec),
             min_shot_sec: style.rhythm.beat_sync.min_shot_sec.max(0.3),
-            max_shot_sec: (style.rhythm.avg_shot_duration_sec * 3.0).clamp(2.0, 12.0),
+            // long material-free stretches must still cut on the beat, so the cap
+            // follows the beat interval as well as the style's average shot
+            max_shot_sec: {
+                let style_cap = (style.rhythm.avg_shot_duration_sec * 3.0).clamp(2.0, 12.0);
+                let beat_cap = grid.as_ref().filter(|g| g.is_usable()).map(|g| {
+                    let beats = input
+                        .beats_per_cut
+                        .or(style.rhythm.beat_sync.beats_per_cut)
+                        .unwrap_or(2)
+                        .max(1);
+                    g.interval_sec * beats as f64 * 2.0
+                });
+                match beat_cap {
+                    Some(b) => style_cap.min(b).max(1.2),
+                    None => style_cap,
+                }
+            },
             snap_tolerance_sec: input
                 .snap_tolerance_sec
                 .unwrap_or(style.rhythm.beat_sync.snap_tolerance_sec),
@@ -848,6 +887,26 @@ fn placeholder_replacement(storyboard: &vidcraft_content::Storyboard) -> String 
         }
     }
     "VidCraft".into()
+}
+
+/// Length of an audio/video file in seconds, via ffprobe.
+fn probe_duration_sec(path: &str) -> Option<f64> {
+    let out = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=nw=1:nk=1",
+        ])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
 #[cfg(test)]

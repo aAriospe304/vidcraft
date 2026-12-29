@@ -108,6 +108,7 @@ everything else keeps working offline.
 | provider | key | notes |
 |---|---|---|
 | `edge` (default) | none | Microsoft Edge voices over `wss://`; if the network path is blocked it falls back to SAPI automatically |
+| `teleai` | required | 天翼 AI (星辰语音) over `wss://…/xingTtsStreaming/llm-tts`; needs `base_url` + `app_id` |
 | `sapi` | none | **Windows only, fully offline**: ships `Microsoft Huihui Desktop` (zh-CN) / `Microsoft Zira` (en-US) |
 | `openai` | required | `/audio/speech` |
 
@@ -116,6 +117,21 @@ everything else keeps working offline.
 provider = "sapi"                       # or "edge" / "openai"
 voice = "Microsoft Huihui Desktop"      # optional
 ```
+
+### Cloud speech recognition
+
+```toml
+[ai.asr]
+provider = "teleai"                                  # or "openai" (any compatible API)
+base_url = "https://api-maas.teleai.com.cn"
+app_id   = "env:TELEAI_APP_ID"                       # X-APP-ID header
+api_key  = "env:TELEAI_API_KEY"
+# model  = "whisper-1"                               # openai provider only
+```
+
+`vidcraft transcribe --api` / `vidcraft generate --transcribe --asr-api` use it.
+TeleAI caps a request at **60 s / 4 MB**, so the audio is normalised to 16 kHz mono
+first and longer files are rejected with a clear message.
 
 ### Local speech recognition
 

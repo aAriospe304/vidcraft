@@ -49,6 +49,10 @@ composites and exports a new video in the same style.
 - 📝 **Subtitles that follow the voice** — burn a `.srt` you already have (fully offline: its cue
   times become the cut points, snapped to the beat when music is present), or let `--transcribe`
   run Whisper-compatible speech recognition first and write the `.srt` for you.
+- ☁️ **Chinese cloud speech** — 天翼 AI (TeleAI / 星辰语音) as a first-class provider for both
+  directions: `ai.asr.provider = "teleai"` turns audio into **simplified** Chinese subtitles with
+  sentence timestamps, `ai.tts.provider = "teleai"` synthesises the voiceover over a WebSocket.
+  Works with the local/offline paths below; keys can be referenced as `env:NAME`.
 - 🎙 **Narration + subtitles with no microphone and no key** — `vidcraft say "script"` speaks a
   voiceover (Edge TTS over WebSocket, offline Windows SAPI as fallback), and `transcribe` reads it back
   with a **local whisper model through FFmpeg** (no network, no API key) to produce `.srt` subtitles.

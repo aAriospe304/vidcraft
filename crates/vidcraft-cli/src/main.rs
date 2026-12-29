@@ -119,6 +119,10 @@ enum Commands {
         #[arg(long)]
         lang: Option<String>,
 
+        /// Force the cloud ASR endpoint instead of a local whisper model
+        #[arg(long)]
+        asr_api: bool,
+
         /// Speak this text with TTS and use it as the voiceover (no microphone
         /// needed). Combine with --transcribe for automatic captions.
         #[arg(long = "tts")]
@@ -463,6 +467,7 @@ async fn main() -> anyhow::Result<()> {
             captions_file,
             transcribe,
             lang,
+            asr_api,
             tts_text,
             voice,
             gpu,
@@ -497,7 +502,7 @@ async fn main() -> anyhow::Result<()> {
                 match voiceover.as_deref() {
                     Some(v) => {
                         let srt_path = std::path::Path::new(&output).with_extension("srt");
-                        transcribe_to_srt(&config, v, &srt_path, lang.as_deref(), false).await?;
+                        transcribe_to_srt(&config, v, &srt_path, lang.as_deref(), asr_api).await?;
                         tracing::info!("Subtitles written: {}", srt_path.display());
                         captions_file = Some(srt_path.to_string_lossy().to_string());
                     }
@@ -1082,7 +1087,8 @@ async fn transcribe_to_srt(
     if !gateway.transcribe_available() {
         anyhow::bail!(
             "no way to transcribe: put a ggml-*.bin whisper model in D:/Tools/models/whisper \
-             (or ~/.vidcraft/models) for the offline path, or set ai.llm.api_key for the API path"
+             (or ~/.vidcraft/models) for the offline path, or set ai.asr.api_key (with \
+             ai.asr.provider = \"teleai\" / \"openai\") for the cloud path"
         );
     }
     let transcript = gateway

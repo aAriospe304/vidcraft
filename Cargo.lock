@@ -3104,7 +3104,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vidcraft-ai-gateway"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3123,7 +3123,7 @@ dependencies = [
 
 [[package]]
 name = "vidcraft-animation"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3134,14 +3134,14 @@ dependencies = [
 
 [[package]]
 name = "vidcraft-beat"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "thiserror 2.0.24",
 ]
 
 [[package]]
 name = "vidcraft-cli"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -3163,7 +3163,7 @@ dependencies = [
 
 [[package]]
 name = "vidcraft-composer"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3175,7 +3175,7 @@ dependencies = [
 
 [[package]]
 name = "vidcraft-content"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3187,7 +3187,7 @@ dependencies = [
 
 [[package]]
 name = "vidcraft-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "chrono",
  "dirs",
@@ -3202,7 +3202,7 @@ dependencies = [
 
 [[package]]
 name = "vidcraft-market"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "reqwest",
  "serde",
@@ -3215,7 +3215,7 @@ dependencies = [
 
 [[package]]
 name = "vidcraft-pipeline"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "chrono",
  "serde",
@@ -3234,7 +3234,7 @@ dependencies = [
 
 [[package]]
 name = "vidcraft-plugins"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "dirs",
  "serde",
@@ -3246,7 +3246,7 @@ dependencies = [
 
 [[package]]
 name = "vidcraft-style"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "image",
  "serde",
@@ -3259,7 +3259,7 @@ dependencies = [
 
 [[package]]
 name = "vidcraft-template"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",

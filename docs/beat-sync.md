@@ -87,7 +87,7 @@ vidcraft generate "沉浸式下厨" -s styles/C1ImmersiveCooking.style \
 | 来源 | 命令 | 说明 |
 |---|---|---|
 | **本地听写（推荐，零成本）** | `--transcribe` / `vidcraft transcribe` | FFmpeg 内置 whisper 滤镜 + 本地 `ggml-*.bin` 模型，**离线、无 Key** |
-| 云端听写 | `--transcribe --api` | OpenAI 兼容 `/audio/transcriptions`（OpenAI / Groq / 自建 faster-whisper） |
+| 云端听写 | `--transcribe --api` / `--asr-api` | OpenAI 兼容 `/audio/transcriptions`，或 `ai.asr.provider = "teleai"` 走天翼星辰语音（返回简体+标点） |
 | 自己写的字幕 | `--captions-file subs.srt` | 纯离线，cue 时间当断句边界，有 BGM 时吸到拍点 |
 | 不需要字幕 | 只给 `--voiceover` | VAD 断句驱动剪辑，不烧字幕 |
 
@@ -120,6 +120,10 @@ vidcraft generate "一口锅的下班晚饭" -s styles/C1ImmersiveCooking.style 
 实测：4 镜 / 9.00s / **3/3 切点在拍上** / 字幕 5 条全部烧入。
 
 ### 4.3 字幕是怎么画的
+
+**长 cue 会按拍点切开**：一条 6 秒的口播如果只对应一个镜头，画面就完全没有卡点；
+超过「拍点间隔 × beats × 2」的 cue 会在最近的拍点上被切开（字幕仍然整条留在屏幕上），
+实测 6 秒单句 → 3 镜、2/2 切点在拍上。成片长度取口播实际时长（ffprobe），不会被 `--duration` 撑长。
 
 `edit_plan.subtitles` 保留**每一条 cue**（同一个镜头里有 3 条也全都烧），渲染走动画层：
 `ElementType::Subtitle` 锚定底部（`y=h-text_h-56`、黑底 0.62），窗口严格等于 cue 区间；

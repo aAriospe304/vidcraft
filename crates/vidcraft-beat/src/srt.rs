@@ -208,6 +208,39 @@ pub fn plan_from_cues(
             bounds.push((t * 1000.0).round() / 1000.0);
         }
     }
+
+    // Long cues keep the subtitle on screen but still need picture cuts, otherwise
+    // a 6 s narration line becomes one 6 s shot and the beat is lost. Split any cue
+    // longer than `max_shot_sec` into beat-aligned pieces of at most that length.
+    let mut split_long = 0usize;
+    let max_shot = opts.max_shot_sec.max(1.0);
+    for cue in cues {
+        let span = cue.end - cue.start;
+        if span <= max_shot {
+            continue;
+        }
+        let pieces = (span / max_shot).ceil() as usize;
+        for k in 1..pieces {
+            let target = cue.start + span * k as f64 / pieces as f64;
+            if target <= 0.30 || target >= duration - 0.35 {
+                continue;
+            }
+            let placed = match grid.filter(|g| g.is_usable()) {
+                Some(g) => match g.snap(target, 0.30) {
+                    Some(beat) => {
+                        if (beat - target).abs() > 1e-6 {
+                            snapped += 1;
+                        }
+                        beat
+                    }
+                    None => target,
+                },
+                None => target,
+            };
+            bounds.push((placed * 1000.0).round() / 1000.0);
+            split_long += 1;
+        }
+    }
     bounds.sort_by(f64::total_cmp);
     bounds.dedup_by(|a, b| (*a - *b).abs() < 0.20);
     // a trailing sliver is worse than a slightly longer last shot
@@ -266,10 +299,18 @@ pub fn plan_from_cues(
         source: PlanSource::Voice,
         snapped_cuts: snapped.min(shots.len().saturating_sub(1)),
         bpm: grid.map(|g| g.bpm),
-        notes: vec![
-            format!("{} cue(s) → {} shot(s)", cues.len(), shots.len()),
-            format!("{} cue(s) on the subtitle track", cues.len()),
-        ],
+        notes: {
+            let mut notes = vec![
+                format!("{} cue(s) → {} shot(s)", cues.len(), shots.len()),
+                format!("{} cue(s) on the subtitle track", cues.len()),
+            ];
+            if split_long > 0 {
+                notes.push(format!(
+                    "{split_long} long cue(s) split every {max_shot:.1} s so the cuts stay on the beat"
+                ));
+            }
+            notes
+        },
     }
 }
 
@@ -334,5 +375,47 @@ mod tests {
             .collect();
         assert_eq!(texts, vec!["先热锅", "再下油 第二行", "最后翻炒"]);
         assert!(plan.shots.len() >= 3, "{:?}", plan.shots);
+    }
+
+    #[test]
+    fn long_cue_is_split_at_beats_for_the_picture() {
+        // one 6 s cue over a 120 BPM grid: the subtitle must stay whole but the
+        // picture has to cut, otherwise the whole video is a single 6 s shot
+        let cues = vec![SubtitleCue {
+            start: 0.0,
+            end: 6.0,
+            text: "下班回家做一口热饭。".into(),
+        }];
+        let grid = BeatGrid {
+            bpm: 120.0,
+            interval_sec: 0.5,
+            beats_per_bar: 4,
+            beats: (0..16).map(|i| i as f64 * 0.5).collect(),
+            confidence: 0.9,
+            duration_sec: 8.0,
+            offset_sec: 0.0,
+        };
+        let opts = PlanOptions {
+            duration_sec: Some(6.0),
+            max_shot_sec: 2.0,
+            ..Default::default()
+        };
+        let plan = plan_from_cues(&cues, Some(&grid), &opts);
+        assert!(
+            plan.shots.len() >= 3,
+            "expected the long cue to be split: {plan:?}"
+        );
+        assert_eq!(plan.subtitles.len(), 1, "subtitle stays whole");
+        for shot in &plan.shots {
+            assert!(shot.end - shot.start <= 2.05, "{shot:?}");
+        }
+        // every interior boundary sits on a beat
+        for w in plan.shots.windows(2) {
+            let boundary = w[1].start;
+            assert!(
+                grid.snap(boundary, 0.05).is_some(),
+                "cut at {boundary} is not on a beat"
+            );
+        }
     }
 }

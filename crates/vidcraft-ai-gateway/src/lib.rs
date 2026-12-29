@@ -124,7 +124,9 @@ impl AiGateway {
     }
 
     pub fn tts_available(&self) -> bool {
-        !self.config.tts.api_key.is_empty() || self.config.tts.provider == "edge"
+        !self.config.tts.api_key.is_empty()
+            || self.config.tts.provider == "edge"
+            || self.config.tts.provider == "sapi"
     }
 
     /// Whether speech recognition is configured.
@@ -132,7 +134,9 @@ impl AiGateway {
     /// ASR rides on the same OpenAI-compatible endpoint as the LLM (Whisper /
     /// `/audio/transcriptions`), so no extra key is needed.
     pub fn transcribe_available(&self) -> bool {
-        !self.config.llm.api_key.is_empty() || self.config.llm.provider == "local"
+        !self.config.asr.api_key.is_empty()
+            || !self.config.llm.api_key.is_empty()
+            || self.config.llm.provider == "local"
     }
 
     // ── LLM Chat Completions ───────────────────────────────────
@@ -396,6 +400,11 @@ impl AiGateway {
             return Err(AiGatewayError::ProviderNotConfigured("asr".into()));
         }
 
+        // 天翼 AI (TeleAI / 星辰语音) speaks its own protocol, not OpenAI's.
+        if self.config.asr.provider == "teleai" && !self.config.asr.api_key.is_empty() {
+            return self.teleai_asr(audio_path, language).await;
+        }
+
         let bytes = std::fs::read(audio_path)
             .map_err(|e| AiGatewayError::ApiError(format!("read {}: {e}", audio_path.display())))?;
         let file_name = audio_path
@@ -520,6 +529,15 @@ impl AiGateway {
                 }
             },
             "openai" => self.openai_tts(text).await,
+            "teleai" => match self.teleai_tts_stream(text).await {
+                Ok(tts) => Ok(tts),
+                Err(stream_err) => {
+                    tracing::warn!(
+                        "TeleAI streaming TTS failed ({stream_err}); trying async task API"
+                    );
+                    self.teleai_tts(text).await
+                }
+            },
             "sapi" => {
                 #[cfg(windows)]
                 {
@@ -636,6 +654,380 @@ impl AiGateway {
     }
 
     /// Free Microsoft Edge TTS (no API key needed).
+    /// 天翼 AI (TeleAI / 星辰语音) short-audio ASR.
+    ///
+    /// `POST {base}/aipaas/voice/v1/asr/short` takes base64 PCM/WAV in JSON
+    /// (`audio_data`, `sample_rate`), so the audio is first normalised to 16 kHz
+    /// mono — the service expects that and caps a request at 60 s / 4 MB.
+    async fn teleai_asr(
+        &self,
+        audio_path: &std::path::Path,
+        _language: Option<&str>,
+    ) -> Result<TranscriptResponse, AiGatewayError> {
+        use base64::Engine as _;
+        let base = self
+            .config
+            .asr
+            .base_url
+            .clone()
+            .unwrap_or_else(|| "https://api-maas.teleai.com.cn".into());
+        let url = format!("{}/aipaas/voice/v1/asr/short", base.trim_end_matches('/'));
+
+        // 16 kHz mono WAV keeps the payload small and matches the documented format
+        let tmp = std::env::temp_dir().join(format!(
+            "vidcraft_asr_{}_{}.wav",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        let conv = std::process::Command::new("ffmpeg")
+            .args(["-y", "-v", "error", "-i"])
+            .arg(audio_path)
+            .args(["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"])
+            .arg(&tmp)
+            .output()
+            .map_err(|e| AiGatewayError::ApiError(format!("ffmpeg: {e}")))?;
+        if !conv.status.success() {
+            return Err(AiGatewayError::ApiError(format!(
+                "ffmpeg resample: {}",
+                String::from_utf8_lossy(&conv.stderr).trim()
+            )));
+        }
+        let bytes =
+            std::fs::read(&tmp).map_err(|e| AiGatewayError::ApiError(format!("read wav: {e}")))?;
+        let _ = std::fs::remove_file(&tmp);
+
+        let audio_b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        if audio_b64.len() > 4 * 1024 * 1024 {
+            return Err(AiGatewayError::ApiError(
+                "TeleAI ASR accepts up to 4 MB / 60 s per request — shorten the audio".into(),
+            ));
+        }
+
+        let body = serde_json::json!({
+            "req_id": uuid::Uuid::new_v4().simple().to_string(),
+            "audio_data": audio_b64,
+            "sample_rate": 16000,
+            "enable_punc": true,
+            "enable_itn": true,
+            "enable_s2t": false,
+        });
+
+        let mut req = self
+            .http_client
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .bearer_auth(&self.config.asr.api_key);
+        if let Some(app) = self.config.asr.app_id.as_deref().filter(|a| !a.is_empty()) {
+            req = req.header("X-APP-ID", app);
+        }
+
+        let resp = req
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| AiGatewayError::ApiError(format!("teleai asr request: {e}")))?;
+        let status = resp.status();
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| AiGatewayError::ApiError(format!("teleai asr body: {e}")))?;
+        if !status.is_success() {
+            return Err(AiGatewayError::ApiError(format!(
+                "teleai asr HTTP {status}: {}",
+                text.chars().take(300).collect::<String>()
+            )));
+        }
+        let json: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| AiGatewayError::ApiError(format!("teleai asr json: {e}")))?;
+        let code = json.get("code").and_then(|v| v.as_i64()).unwrap_or(-1);
+        if code != 10000 {
+            return Err(AiGatewayError::ApiError(format!(
+                "teleai asr code {code}: {}",
+                json.get("message").and_then(|v| v.as_str()).unwrap_or("")
+            )));
+        }
+
+        let mut segments = Vec::new();
+        if let Some(sentences) = json
+            .get("result")
+            .and_then(|r| r.get("sentences"))
+            .and_then(|s| s.as_array())
+        {
+            for s in sentences {
+                let start = s.get("begin_time").and_then(|v| v.as_f64()).unwrap_or(0.0) / 1000.0;
+                let end = s.get("end_time").and_then(|v| v.as_f64()).unwrap_or(0.0) / 1000.0;
+                let text = s
+                    .get("texts")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                if !text.is_empty() {
+                    segments.push(TranscriptSegment { start, end, text });
+                }
+            }
+        }
+        if segments.is_empty() {
+            return Err(AiGatewayError::ApiError(
+                "teleai asr returned no sentences".into(),
+            ));
+        }
+        Ok(TranscriptResponse {
+            segments,
+            language: Some("zh".into()),
+        })
+    }
+
+    /// 天翼 AI (TeleAI) streaming TTS: one-shot request over a WebSocket, PCM frames
+    /// come back tagged `msg_type = 3`, terminated by `msg_type = 15`.
+    ///
+    /// Preferred over the async task API because the task's `audio_path` is a path
+    /// into TeleAI's internal bucket, which the public `/aipaas-file/lm` proxy does
+    /// not serve back to us (`NoSuchBucket`).
+    async fn teleai_tts_stream(&self, text: &str) -> Result<TtsResponse, AiGatewayError> {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+        let base = self
+            .config
+            .tts
+            .base_url
+            .clone()
+            .unwrap_or_else(|| "https://api-maas.teleai.com.cn".into());
+        let host = base
+            .trim_end_matches('/')
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .to_string();
+        let url = format!("wss://{host}/aipaas/voice/v1/xingTtsStreaming/llm-tts");
+
+        let mut request = url
+            .into_client_request()
+            .map_err(|e| AiGatewayError::ApiError(format!("teleai ws request: {e}")))?;
+        {
+            let headers = request.headers_mut();
+            headers.insert(
+                "Authorization",
+                format!("Bearer {}", self.config.tts.api_key)
+                    .parse()
+                    .map_err(|e| AiGatewayError::ApiError(format!("teleai auth header: {e}")))?,
+            );
+            if let Some(app) = self.config.tts.app_id.as_deref().filter(|a| !a.is_empty())
+                && let Ok(v) = app.parse()
+            {
+                headers.insert("X-APP-ID", v);
+            }
+        }
+
+        let (mut ws, _resp) = tokio_tungstenite::connect_async(request)
+            .await
+            .map_err(|e| AiGatewayError::ApiError(format!("teleai ws connect: {e}")))?;
+
+        let req = serde_json::json!({
+            "req_id": uuid::Uuid::new_v4().simple().to_string(),
+            "event": "request-oneshot",
+            "text": text.chars().take(500).collect::<String>(),
+            "voice": self.config.tts.voice.clone().unwrap_or_else(|| "xingyue".into()),
+            "audio": { "format": "pcm", "sample_rate": 24000 },
+            "speech": { "speed": 1.0, "volume": 50, "pitch": 0 },
+        });
+        ws.send(Message::Text(req.to_string()))
+            .await
+            .map_err(|e| AiGatewayError::ApiError(format!("teleai ws send: {e}")))?;
+
+        let mut pcm: Vec<u8> = Vec::new();
+        let mut end_reason = String::new();
+        loop {
+            let msg = tokio::time::timeout(std::time::Duration::from_secs(30), ws.next())
+                .await
+                .map_err(|_| AiGatewayError::ApiError("teleai ws timeout".into()))?;
+            let Some(Ok(frame)) = msg else {
+                break;
+            };
+            match frame {
+                Message::Binary(data) => {
+                    // frame layout (observed): header(4) + seq(4) + index(4) +
+                    // payload_size(4) + payload. The published sample omits the index
+                    // field, hence the +12 below instead of +8.
+                    let header_size = ((data[0] & 0x0F) as usize) * 4;
+                    if data.len() < header_size + 12 {
+                        continue;
+                    }
+                    let msg_type = (data[1] >> 4) & 0x0F;
+                    let payload_size = u32::from_be_bytes([
+                        data[header_size + 8],
+                        data[header_size + 9],
+                        data[header_size + 10],
+                        data[header_size + 11],
+                    ]) as usize;
+                    let start = header_size + 12;
+                    let end = (start + payload_size).min(data.len());
+                    if end <= start {
+                        continue;
+                    }
+                    let payload = &data[start..end];
+                    tracing::trace!(
+                        "teleai ws frame type={msg_type} size={payload_size} total={}",
+                        data.len()
+                    );
+                    match msg_type {
+                        3 => pcm.extend_from_slice(payload),
+                        15 => {
+                            end_reason = String::from_utf8_lossy(payload).to_string();
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                Message::Close(_) => break,
+                _ => {}
+            }
+        }
+        let _ = ws.close(None).await;
+        if pcm.is_empty() {
+            return Err(AiGatewayError::ApiError(format!(
+                "teleai ws returned no audio (end: {end_reason})"
+            )));
+        }
+        Ok(TtsResponse {
+            audio_data: pcm_to_wav(&pcm, 24_000, 1),
+            format: "wav".into(),
+        })
+    }
+
+    /// 天翼 AI (TeleAI / Xing-Audio TTS): submit async, poll the task, download.
+    async fn teleai_tts(&self, text: &str) -> Result<TtsResponse, AiGatewayError> {
+        let base = self
+            .config
+            .tts
+            .base_url
+            .clone()
+            .unwrap_or_else(|| "https://api-maas.teleai.com.cn".into());
+        let submit_url = format!(
+            "{}/aipaas/voice/v1/xingTtsNostreaming/llm-tts",
+            base.trim_end_matches('/')
+        );
+        let body = serde_json::json!({
+            "req_id": uuid::Uuid::new_v4().simple().to_string(),
+            "mode": "async",
+            "return_mode": 1,
+            "text": text.chars().take(500).collect::<String>(),
+            "voice": self.config.tts.voice.clone().unwrap_or_else(|| "xingyue".into()),
+            "audio": { "format": "wav", "sample_rate": 24000 },
+            "speech": { "speed": 1.0, "volume": 50, "pitch": 0 },
+        });
+
+        let mut req = self
+            .http_client
+            .post(&submit_url)
+            .header("Content-Type", "application/json")
+            .bearer_auth(&self.config.tts.api_key);
+        if let Some(app) = self.config.tts.app_id.as_deref().filter(|a| !a.is_empty()) {
+            req = req.header("X-APP-ID", app);
+        }
+        let resp = req
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| AiGatewayError::ApiError(format!("teleai tts submit: {e}")))?;
+        let text_body = resp
+            .text()
+            .await
+            .map_err(|e| AiGatewayError::ApiError(format!("teleai tts body: {e}")))?;
+        let json: serde_json::Value = serde_json::from_str(&text_body)
+            .map_err(|e| AiGatewayError::ApiError(format!("teleai tts json: {e} ({text_body})")))?;
+        // the submit receipt nests it under `output` (and also returns `result_url`)
+        let task_id = json
+            .get("task_id")
+            .or_else(|| json.get("output").and_then(|o| o.get("task_id")))
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| {
+                AiGatewayError::ApiError(format!(
+                    "teleai tts returned no task_id: {}",
+                    text_body.chars().take(300).collect::<String>()
+                ))
+            })?
+            .to_string();
+
+        // poll the task until SUCCEEDED (async API, pull mode)
+        let task_url = format!("{}/v1/tasks/{}", base.trim_end_matches('/'), task_id);
+        let mut audio_path: Option<String> = None;
+        for _ in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            let r = self
+                .http_client
+                .get(&task_url)
+                .bearer_auth(&self.config.tts.api_key)
+                .send()
+                .await
+                .map_err(|e| AiGatewayError::ApiError(format!("teleai task poll: {e}")))?;
+            let v: serde_json::Value = r
+                .json()
+                .await
+                .map_err(|e| AiGatewayError::ApiError(format!("teleai task json: {e}")))?;
+            let out = v.get("output").cloned().unwrap_or_default();
+            let status = out
+                .get("task_status")
+                .and_then(|s| s.as_str())
+                .unwrap_or("")
+                .to_string();
+            match status.as_str() {
+                "SUCCEEDED" => {
+                    audio_path = out
+                        .get("result")
+                        .and_then(|r| r.get("audio_path"))
+                        .and_then(|p| p.as_str())
+                        .map(|s| s.to_string());
+                    break;
+                }
+                "FAILED" | "CANCELED" => {
+                    return Err(AiGatewayError::ApiError(format!(
+                        "teleai tts task {task_id} ended as {status}"
+                    )));
+                }
+                _ => continue,
+            }
+        }
+        let audio_path = audio_path.ok_or_else(|| {
+            AiGatewayError::ApiError(format!("teleai tts task {task_id} did not finish in 60 s"))
+        })?;
+
+        // TeleAI returns a signed *relative* path; the download host is the
+        // "星河代理" prefix documented for every async result.
+        let audio_url = if audio_path.starts_with("http") {
+            audio_path.clone()
+        } else {
+            format!(
+                "{}/aipaas-file/lm{}",
+                base.trim_end_matches('/'),
+                if audio_path.starts_with('/') {
+                    audio_path.clone()
+                } else {
+                    format!("/{audio_path}")
+                }
+            )
+        };
+        let audio = self
+            .http_client
+            .get(&audio_url)
+            .send()
+            .await
+            .map_err(|e| AiGatewayError::ApiError(format!("download tts audio: {e}")))?
+            .bytes()
+            .await
+            .map_err(|e| AiGatewayError::ApiError(format!("read tts audio: {e}")))?;
+        if audio.is_empty() {
+            return Err(AiGatewayError::ApiError(
+                "teleai tts returned empty audio".into(),
+            ));
+        }
+        Ok(TtsResponse {
+            audio_data: audio.to_vec(),
+            format: "wav".into(),
+        })
+    }
+
     /// Offline text-to-speech through the Windows system voices (SAPI).
     ///
     /// No network, no key: Windows ships a zh-CN voice ("Microsoft Huihui
@@ -922,4 +1314,27 @@ pub enum AiGatewayError {
 
     #[error("API call failed: {0}")]
     ApiError(String),
+}
+
+/// Wrap little-endian 16-bit PCM in a RIFF/WAVE container.
+fn pcm_to_wav(pcm: &[u8], sample_rate: u32, channels: u16) -> Vec<u8> {
+    let bits = 16u16;
+    let block_align = channels * bits / 8;
+    let byte_rate = sample_rate * block_align as u32;
+    let data_len = pcm.len() as u32;
+    let mut out = Vec::with_capacity(44 + pcm.len());
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&channels.to_le_bytes());
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    out.extend_from_slice(&byte_rate.to_le_bytes());
+    out.extend_from_slice(&block_align.to_le_bytes());
+    out.extend_from_slice(&bits.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    out.extend_from_slice(pcm);
+    out
 }

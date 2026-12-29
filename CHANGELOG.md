@@ -3,6 +3,29 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · SemVer.
 
+## [0.3.1] – 2026-12-29
+
+### Cloud speech: 天翼 AI (TeleAI / 星辰语音)
+
+* `ai.asr.provider = "teleai"` — native `POST /aipaas/voice/v1/asr/short`: audio is
+  normalised to 16 kHz mono, base64'd, and the sentence timestamps become SRT cues.
+  Returns **simplified** Chinese with punctuation (whisper tends to hand back
+  traditional), which is usually what a Chinese creator wants.
+* `ai.tts.provider = "teleai"` — one-shot WebSocket (`xingTtsStreaming`), PCM frames
+  reassembled into a WAV; async task API kept as a fallback.
+* `ai.tts.app_id` / `ai.asr.app_id` — sent as `X-APP-ID`, as the platform requires.
+* Config values accept `env:NAME` / `$NAME`, so keys never live in the file:
+  `api_key = "env:TELEAI_API_KEY"`.
+* `generate --asr-api` forces the cloud endpoint for `--transcribe`.
+
+### Beat sync
+
+* A cue longer than the beat-aligned shot cap is now **split at beats** (subtitle
+  stays on screen) instead of producing one long shot: a 6 s narration line used to
+  become a single 6 s shot and lost the beat entirely.
+* Video length follows the narration (`ffprobe` of the voiceover), not a padded
+  `--duration`, and long-cue splits are counted in the "on beat" tally.
+
 ## [0.3.0] – 2026-12-29
 
 Everything that was still marked "not implemented" is now either implemented or

@@ -36,6 +36,9 @@ pub struct AiConfig {
     /// Text-to-speech provider.
     #[serde(default)]
     pub tts: TtsProvider,
+    /// Speech-to-text (ASR) provider.
+    #[serde(default)]
+    pub asr: AsrProvider,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -110,13 +113,60 @@ fn default_video_model() -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TtsProvider {
-    /// "edge" is free and needs no key. "elevenlabs", "azure", "openai" need keys.
+    /// `edge` (free), `sapi` (offline Windows), `openai`, or `teleai` (天翼 AI).
     #[serde(default = "default_tts_provider")]
     pub provider: String,
     #[serde(default)]
     pub api_key: String,
     #[serde(default)]
     pub voice: Option<String>,
+    /// Override the provider endpoint (required for `teleai`).
+    #[serde(default)]
+    pub base_url: Option<String>,
+    /// Application id — TeleAI wants it in `X-APP-ID`.
+    #[serde(default)]
+    pub app_id: Option<String>,
+}
+
+/// Speech-recognition configuration.
+///
+/// The offline path needs no configuration at all (a local `ggml-*.bin` is
+/// discovered automatically); this section only matters for cloud ASR.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AsrProvider {
+    /// `openai` (any OpenAI-compatible `/audio/transcriptions`) or `teleai`.
+    #[serde(default = "default_asr_provider")]
+    pub provider: String,
+    #[serde(default)]
+    pub api_key: String,
+    /// Base URL, e.g. `https://api-maas.teleai.com.cn` or `https://api.openai.com/v1`.
+    #[serde(default)]
+    pub base_url: Option<String>,
+    /// TeleAI `X-APP-ID`.
+    #[serde(default)]
+    pub app_id: Option<String>,
+    /// Model name for OpenAI-compatible endpoints.
+    #[serde(default = "default_asr_model")]
+    pub model: String,
+}
+
+fn default_asr_provider() -> String {
+    "openai".into()
+}
+fn default_asr_model() -> String {
+    "whisper-1".into()
+}
+
+impl Default for AsrProvider {
+    fn default() -> Self {
+        Self {
+            provider: default_asr_provider(),
+            api_key: String::new(),
+            base_url: None,
+            app_id: None,
+            model: default_asr_model(),
+        }
+    }
 }
 
 fn default_tts_provider() -> String {
@@ -131,6 +181,8 @@ impl Default for TtsProvider {
             provider: default_tts_provider(),
             api_key: String::new(),
             voice: None,
+            base_url: None,
+            app_id: None,
         }
     }
 }
@@ -201,6 +253,20 @@ impl Default for ExportConfig {
     }
 }
 
+/// Expand `env:VAR` / `$VAR` in config strings, so keys can stay out of the file.
+fn expand_env(value: &mut String) {
+    let raw = value.trim();
+    let var = raw
+        .strip_prefix("env:")
+        .or_else(|| raw.strip_prefix('$'))
+        .map(|s| s.to_string());
+    if let Some(var) = var
+        && let Ok(v) = std::env::var(&var)
+    {
+        *value = v;
+    }
+}
+
 impl VidCraftConfig {
     /// Load configuration from the default path: `~/.vidcraft/config.toml`,
     /// or from a custom path if provided.
@@ -235,7 +301,26 @@ impl VidCraftConfig {
         let config: Self = toml::from_str(&content)
             .map_err(|e| crate::VidCraftError::Config(format!("Failed to parse config: {}", e)))?;
 
+        let mut config = config;
+        // `api_key = "env:TELEAI_API_KEY"` keeps secrets out of the toml file.
+        expand_env(&mut config.ai.llm.api_key);
+        expand_env(&mut config.ai.image.api_key);
+        expand_env(&mut config.ai.video.api_key);
+        expand_env(&mut config.ai.tts.api_key);
+        expand_env(&mut config.ai.asr.api_key);
+        if let Some(id) = config.ai.tts.app_id.as_mut() {
+            expand_env(id);
+        }
+        if let Some(id) = config.ai.asr.app_id.as_mut() {
+            expand_env(id);
+        }
+
         Ok(config)
+    }
+
+    /// Whether a cloud ASR provider is configured (the offline model is separate).
+    pub fn has_asr_key(&self) -> bool {
+        !self.ai.asr.api_key.is_empty()
     }
 
     /// Check if a given AI provider has its API key configured.

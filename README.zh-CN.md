@@ -45,6 +45,9 @@
 
 - 📝 **字幕跟着人声走** —— 有 SRT 就直接烧（**纯离线**：cue 时间当断句边界，有 BGM 时吸附到拍点）；
   没有就 `--transcribe` 走 Whisper 兼容接口自动听写，先生成 `.srt` 再出片。
+- ☁️ **中文云语音** —— 天翼 AI（星辰语音）作为一等公民双向支持：`ai.asr.provider = "teleai"`
+  把音频转成**简体**中文逐句字幕（带时间戳），`ai.tts.provider = "teleai"` 走 WebSocket 合成口播；
+  与下面的本地/离线链路并存，密钥可写成 `env:NAME` 不落盘。
 - 🎙 **不用麦克风、不用 Key 的口播 + 字幕** —— `vidcraft say "文案"` 生成配音（Edge TTS over WebSocket，
   失败自动回退 Windows SAPI 离线语音），再用**本地 whisper 模型（FFmpeg 内置）**听写成 `.srt`：
   不联网、不需要 Key。一条命令把文稿变成带口播、字幕、卡点的成片：`generate --tts "…" --transcribe`。
